@@ -22,4 +22,12 @@ services:
 
       # Node registry liveness
       Registry__HeartbeatTimeoutSeconds: "90"
+
+      # SQLite persistence
+      Database__Path: /data/router.db
+    volumes:
+      - newrouter-data:/data
     restart: unless-stopped
+
+volumes:
+  newrouter-data:
