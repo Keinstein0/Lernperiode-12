@@ -8,6 +8,9 @@ public interface IAuthService
     Task<AuthLoginResponse> LoginNodeAsync(string nodeId, string secret, CancellationToken ct = default);
     Task<bool> CheckPermissionAsync(string callerToken, string targetNodeId, string action, CancellationToken ct = default);
     Task EnsurePermissionAsync(string targetNodeId, string action, CancellationToken ct = default);
+
+    /// <summary>Like <see cref="EnsurePermissionAsync"/>, but returns the caller's node id (from the auth node).</summary>
+    Task<string> AuthorizeCallerAsync(string targetNodeId, string action, CancellationToken ct = default);
     Task<IReadOnlyList<string>> FilterNodesAsync(string callerToken, IReadOnlyList<string> nodeIds, string action, CancellationToken ct = default);
     Task<RegisterAuthNodeResponse> RegisterNodeAsync(string? nodeId, CancellationToken ct = default);
     Task<IReadOnlyList<NodePermissionModel>> ListNodesAsync(CancellationToken ct = default);

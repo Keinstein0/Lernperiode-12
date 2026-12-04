@@ -72,21 +72,6 @@ def test_permission_denied_is_recognisable(stack: Stack, caller):
     assert "permit" in r.data.lower() or "denied" in r.data.lower(), r.data
 
 
-@issue("get_task/cancel_task only check read/invoke on the task's node, not who created the task "
-       "(task_routes.caller_node_id is never written), so anyone allowed on a node sees every task on it")
-def test_tasks_are_private_to_their_caller(stack: Stack, admin: str):
-    a_id, a = stack.new_identity("alice")
-    b_id, b = stack.new_identity("bob")
-    try:
-        stack.grant(admin, a_id, "mock-coder")
-        stack.grant(admin, b_id, "mock-coder")
-        task_id = stack.tool(a, "send_task", {"node_id": "mock-coder", "message": message("alice's secret task")}).data["id"]
-        assert not stack.tool(b, "get_task", {"task_id": task_id}).ok
-    finally:
-        for n in (a_id, b_id):
-            stack.tool(admin, "admin_delete_node", {"target_node_id": n, "confirm": True})
-
-
 @issue("A2AProxyService.GetExtendedAgentCardAsync uses result.Deserialize<AgentCard>() with default "
        "(case-sensitive, PascalCase) JSON options, so a normal camelCase agent card fails with "
        "'missing required properties Name, Description, ...'")

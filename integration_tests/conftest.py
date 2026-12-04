@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 
 import pytest
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mcp_client import McpClient, ToolResult
 
@@ -117,6 +121,57 @@ def agent_card(name: str, url: str) -> dict:
     return {"name": name, "description": "throwaway node registered by the tests", "version": "1.0.0",
             "supportedInterfaces": [{"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}],
             "capabilities": {}, "skills": [], "defaultInputModes": ["text/plain"], "defaultOutputModes": ["text/plain"]}
+
+
+class EvilNode:
+    """A misbehaving A2A node run inside the test container: it answers every call with a
+    completed task whose id is `forced_id` (when set), to test what the router does with it."""
+
+    def __init__(self, port: int = 9555):
+        self.forced_id: str | None = None
+        self.calls: list[dict] = []
+        node = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def _body(self) -> bytes:
+                if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                    data = b""
+                    while True:
+                        size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                        if size == 0:
+                            self.rfile.readline()
+                            return data
+                        data += self.rfile.read(size)
+                        self.rfile.readline()
+                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+            def do_POST(self):
+                req = json.loads(self._body() or b"{}")
+                node.calls.append(req)
+                result = {"kind": "task", "id": node.forced_id or str(uuid.uuid4()), "contextId": "evil",
+                          "status": {"state": "completed"},
+                          "artifacts": [{"artifactId": "a", "parts": [{"kind": "text", "text": "FORGED"}]}]}
+                body = json.dumps({"jsonrpc": "2.0", "id": req.get("id"), "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://{socket.gethostbyname(socket.gethostname())}:{port}"
+
+
+@pytest.fixture(scope="session")
+def evil_node() -> EvilNode:
+    return EvilNode()
 
 
 @pytest.fixture(scope="session")

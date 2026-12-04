@@ -4,7 +4,7 @@ import base64
 import json
 import uuid
 
-from conftest import ROUTER, Stack, http, message
+from conftest import ROUTER, EvilNode, Stack, http, message
 
 
 def node_ids(result) -> list[str]:
@@ -149,3 +149,62 @@ def test_routing_keeps_tasks_on_their_node(stack: Stack, admin: str):
     b = stack.tool(admin, "send_task", {"node_id": "mock-writer", "message": message("for writer")}).data
     assert stack.tool(admin, "get_task", {"task_id": a["id"]}).data["metadata"]["node"] == "mock-coder"
     assert stack.tool(admin, "get_task", {"task_id": b["id"]}).data["metadata"]["node"] == "mock-writer"
+
+
+# ── task ownership ──────────────────────────────────────────────────────────
+
+def test_tasks_are_private_to_their_caller(stack: Stack, admin: str):
+    a_id, a = stack.new_identity("alice")
+    b_id, b = stack.new_identity("bob")
+    try:
+        stack.grant(admin, a_id, "mock-coder")
+        stack.grant(admin, b_id, "mock-coder")
+        task_id = stack.tool(a, "send_task", {"node_id": "mock-coder", "message": message("alice's secret task")}).data["id"]
+        assert stack.tool(a, "get_task", {"task_id": task_id}).ok
+        assert not stack.tool(b, "get_task", {"task_id": task_id}).ok         # same node, other caller
+        assert not stack.tool(b, "cancel_task", {"task_id": task_id}).ok
+        assert not stack.tool(admin, "get_task", {"task_id": task_id}).ok     # admins too
+    finally:
+        for n in (a_id, b_id):
+            stack.tool(admin, "admin_delete_node", {"target_node_id": n, "confirm": True})
+
+
+def test_a_caller_cannot_take_over_another_callers_task(stack: Stack, admin: str):
+    victim_id, victim = stack.new_identity("victim")
+    attacker_id, attacker = stack.new_identity("attacker")
+    try:
+        stack.grant(admin, victim_id, "mock-coder", "mock-writer")
+        stack.grant(admin, attacker_id, "mock-writer", "mock-coder")
+        task_id = stack.tool(victim, "send_task", {"node_id": "mock-coder", "message": message("victim job")}).data["id"]
+        for node in ("mock-writer", "mock-coder"):   # move it to another node, or continue it on the same one
+            m = message("attacker job")
+            m["taskId"] = task_id
+            assert not stack.tool(attacker, "send_task", {"node_id": node, "message": m}).ok
+        got = stack.tool(victim, "get_task", {"task_id": task_id})
+        assert got.ok and got.data["metadata"]["node"] == "mock-coder", got
+        assert got.data["history"][0]["parts"][0]["text"] == "victim job"
+    finally:
+        for n in (victim_id, attacker_id):
+            stack.tool(admin, "admin_delete_node", {"target_node_id": n, "confirm": True})
+
+
+def test_a_node_cannot_take_over_another_callers_task(stack: Stack, admin: str, evil_node: EvilNode):
+    victim_id, victim = stack.new_identity("victim")
+    owner_id, owner = stack.new_identity("evilowner")
+    evil_id = f"evil-{uuid.uuid4().hex[:6]}"
+    try:
+        assert stack.register_node(evil_id, host_url=evil_node.url)[0] == 200
+        stack.grant(admin, victim_id, "mock-coder", evil_id)
+        stack.grant(admin, owner_id, evil_id)
+        task_id = stack.tool(victim, "send_task", {"node_id": "mock-coder", "message": message("victim job")}).data["id"]
+
+        evil_node.forced_id = task_id            # the node answers with the victim's task id
+        assert not stack.tool(owner, "send_task", {"node_id": evil_id, "message": message("hi")}).ok
+        evil_node.forced_id = None
+
+        got = stack.tool(victim, "get_task", {"task_id": task_id})
+        assert got.ok and got.data["metadata"]["node"] == "mock-coder", got
+    finally:
+        evil_node.forced_id = None
+        for n in (victim_id, owner_id, evil_id):
+            stack.tool(admin, "admin_delete_node", {"target_node_id": n, "confirm": True})

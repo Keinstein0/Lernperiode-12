@@ -1,4 +1,5 @@
 using newrouter.data;
+using newrouter.models;
 
 namespace newrouter.services;
 
@@ -11,18 +12,16 @@ public sealed class TaskRoutingService : ITaskRoutingService
         _db = db;
     }
 
-    public void RecordTaskRoute(string taskId, string nodeId, string? contextId = null, string? callerNodeId = null)
+    public bool RecordTaskRoute(string taskId, string nodeId, string? contextId = null, string? callerNodeId = null)
     {
         using var conn = _db.OpenConnection();
         using var cmd = conn.CreateCommand();
+        // A route is never overwritten: a node (or a caller choosing message.taskId) must not be able
+        // to move someone else's task to another node.
         cmd.CommandText = """
             INSERT INTO task_routes (task_id, node_id, context_id, caller_node_id, created_at_ms)
             VALUES ($taskId, $nodeId, $contextId, $callerNodeId, $createdAtMs)
-            ON CONFLICT(task_id) DO UPDATE SET
-                node_id = excluded.node_id,
-                context_id = excluded.context_id,
-                caller_node_id = excluded.caller_node_id,
-                created_at_ms = excluded.created_at_ms;
+            ON CONFLICT(task_id) DO NOTHING;
             """;
 
         cmd.Parameters.AddWithValue("$taskId", taskId);
@@ -32,6 +31,27 @@ public sealed class TaskRoutingService : ITaskRoutingService
         cmd.Parameters.AddWithValue("$createdAtMs", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
         cmd.ExecuteNonQuery();
+
+        var existing = GetRoute(taskId);
+        return existing is not null &&
+               string.Equals(existing.NodeId, nodeId, StringComparison.Ordinal) &&
+               string.Equals(existing.CallerNodeId, callerNodeId, StringComparison.Ordinal);
+    }
+
+    public TaskRouteEntry? GetRoute(string taskId)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT task_id, node_id, context_id, caller_node_id, created_at_ms FROM task_routes WHERE task_id = $taskId;";
+        cmd.Parameters.AddWithValue("$taskId", taskId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new TaskRouteEntry(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.IsDBNull(2) ? null : reader.GetString(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3),
+            DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(4)));
     }
 
     public string? ResolveNodeId(string taskId)

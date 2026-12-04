@@ -38,13 +38,29 @@ public class TaskRoutingServiceTests : IDisposable
     public void TaskRoutesPersistAcrossNewServiceInstance()
     {
         var svc1 = new TaskRoutingService(_testDb.Db);
-        svc1.RecordTaskRoute("task-persist", "b2-1", contextId: "ctx-1", callerNodeId: "a4-1");
-        // Verify upsert overwrites cleanly for same taskId
-        svc1.RecordTaskRoute("task-persist", "b2-2", contextId: "ctx-2", callerNodeId: "a4-1");
+        Assert.True(svc1.RecordTaskRoute("task-persist", "b2-1", contextId: "ctx-1", callerNodeId: "a4-1"));
 
         var reopenedDb = new RouterDb(_testDb.DbPath);
         var svc2 = new TaskRoutingService(reopenedDb);
 
-        Assert.Equal("b2-2", svc2.ResolveNodeId("task-persist"));
+        var route = svc2.GetRoute("task-persist");
+        Assert.NotNull(route);
+        Assert.Equal("b2-1", route.NodeId);
+        Assert.Equal("ctx-1", route.ContextId);
+        Assert.Equal("a4-1", route.CallerNodeId);
+    }
+
+    [Fact]
+    public void RecordTaskRoute_NeverOverwritesAnotherNodesOrCallersTask()
+    {
+        var svc = new TaskRoutingService(_testDb.Db);
+        Assert.True(svc.RecordTaskRoute("t", "b2-1", callerNodeId: "alice"));
+
+        Assert.False(svc.RecordTaskRoute("t", "b2-2", callerNodeId: "alice"));   // another node
+        Assert.False(svc.RecordTaskRoute("t", "b2-1", callerNodeId: "mallory")); // another caller
+        Assert.True(svc.RecordTaskRoute("t", "b2-1", callerNodeId: "alice"));    // same task again (multi-turn)
+
+        var route = svc.GetRoute("t")!;
+        Assert.Equal(("b2-1", "alice"), (route.NodeId, route.CallerNodeId));
     }
 }

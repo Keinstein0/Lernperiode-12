@@ -17,7 +17,7 @@ public sealed record PermissionCheckRequest(
     string Action
 );
 
-public sealed record PermissionCheckResponse(bool Allowed, string? Reason = null);
+public sealed record PermissionCheckResponse(bool Allowed, string? Reason = null, string? CallerNodeId = null);
 
 public sealed record PermissionFilterRequest(
     string CallerToken,
