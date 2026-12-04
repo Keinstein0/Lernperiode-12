@@ -51,7 +51,7 @@ internal sealed record AuthOptions(string RouterKey, string DbPath, TimeSpan Tok
         if (string.IsNullOrWhiteSpace(routerKey) || routerKey.Length < 32)
             throw new InvalidOperationException(
                 "AUTH_ROUTER_KEY must be set to a random string of at least 32 characters " +
-                "(the router sends it in the X-Router-Key header).");
+                "(the router sends it as Authorization: Bearer, its AuthNode:ServiceToken).");
         var lifetime = int.TryParse(cfg["AUTH_TOKEN_LIFETIME_SECONDS"], out var s) && s > 0 ? s : 900;
         return new AuthOptions(routerKey, DbPathFrom(cfg), TimeSpan.FromSeconds(lifetime));
     }
