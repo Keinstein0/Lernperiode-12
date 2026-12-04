@@ -74,7 +74,10 @@ Rieder:
 
 Morgen:
 - [ ] Alex: Implementieren SQLite
-- [ ] Alle: Volle integration tests
+- [ ] Alex: Bauen a2a agent wrapper
 - [ ] Neo: Auth node fertig
-- [ ] [Jemand]: Frontend mit router integrieren, Code testen
-- [ ] [Jemand]: Agent mit router integrieren und testen
+- [ ] Neo: Integration Auth+Router mit automatisierten tests testen
+- [ ] Alex+Neo: Testen Router -> A2A client
+
+- [ ] Vincent: Frontend mit tatsächlichen datenquellen testen (benötigt Router tests fertig)
+- [ ] Vincent+Timo: Arbeiten and Geschichtsidafpräsentation
