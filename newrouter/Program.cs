@@ -33,6 +33,7 @@ RouterStartupChecks.Validate(builder.Configuration, builder.Environment.IsDevelo
 var app = builder.Build();
 
 app.UseRegistrationSizeLimit();
+app.UseMcpOriginCheck();
 app.UseAuthorization();
 
 app.MapNodeLifecycleEndpoints();

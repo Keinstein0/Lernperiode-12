@@ -484,4 +484,32 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(req)).StatusCode);
         Assert.Equal(NodeStatus.Free, factory.Services.GetRequiredService<INodeRegistryService>().GetNode("b2-st")!.Status);
     }
+
+    [Theory]
+    [InlineData("https://evil.example", null, true)]                                // unknown page
+    [InlineData("http://localhost", null, true)]                                    // DNS rebinding looks like this too
+    [InlineData("https://unisk.example", "https://unisk.example", false)]          // configured frontend
+    [InlineData("https://unisk.example/", "https://a.example, https://unisk.example", false)]
+    [InlineData(null, null, false)]                                                 // CLI / Postman: no Origin
+    public async Task Mcp_RefusesBrowserRequestsFromUnlistedOrigins(string? origin, string? allowed, bool refused)
+    {
+        using var db = new TestDbHelper();
+        using var factory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Database:Path", db.DbPath);
+            if (allowed is not null) b.UseSetting("Mcp:AllowedOrigins", allowed);
+        });
+        var client = factory.CreateClient();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}""",
+                System.Text.Encoding.UTF8, "application/json")
+        };
+        req.Headers.Accept.ParseAdd("application/json");
+        req.Headers.Accept.ParseAdd("text/event-stream");
+        if (origin is not null) req.Headers.Add("Origin", origin);
+
+        var resp = await client.SendAsync(req);
+        Assert.Equal(refused, resp.StatusCode == HttpStatusCode.Forbidden);
+    }
 }
