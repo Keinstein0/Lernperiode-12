@@ -1,0 +1,136 @@
+# UniSKv2 stack: router + auth node + two mock A2A nodes, and the test suite.
+#
+#   python scripts/make_env.py                                        # once: random secrets in .env
+#   docker compose -f docker-compose.v2.yml up --build -d
+#   docker compose -f docker-compose.v2.yml --profile test run --rm tests
+#   docker compose -f docker-compose.v2.yml down -v                   # stop and wipe all data
+#
+# Only the router is published (http://127.0.0.1:8080, MCP endpoint /mcp).
+# The auth node and the mock nodes are reachable only inside this network.
+# See STACK.md.
+
+name: uniskv2
+
+services:
+  # One-shot: creates the first admin on an empty auth database and stores its
+  # secret in the admin-secret volume. Does nothing on later starts.
+  auth-bootstrap:
+    build: ./auth_node
+    image: uniskv2/auth-node:dev
+    command: ["bootstrap-admin", "--if-missing", "--secret-file", "/secrets/admin-secret"]
+    volumes:
+      - auth-data:/data
+      - admin-secret:/secrets
+    restart: "no"
+
+  auth-node:
+    image: uniskv2/auth-node:dev
+    environment:
+      AUTH_ROUTER_KEY: ${AUTH_ROUTER_KEY:?run python scripts/make_env.py first}
+      AUTH_TOKEN_LIFETIME_SECONDS: "900"
+    volumes:
+      - auth-data:/data
+    depends_on:
+      auth-bootstrap:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  router:
+    build:
+      context: .
+      dockerfile: docker/router.Dockerfile   # newrouter/Dockerfile can't build yet, see that file
+    image: uniskv2/router:dev
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AuthNode__BaseUrl: http://auth-node:8080
+      AuthNode__ServiceToken: ${AUTH_ROUTER_KEY:?run python scripts/make_env.py first}
+      RouterAuth__RegistrationToken: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
+      RouterAuth__Issuer: uniskv2-router
+      # ES256 key for router <-> node JWTs; generated on first start, kept in the volume.
+      # Nodes fetch the public half from /.well-known/jwks.json.
+      RouterAuth__PrivateKeyPath: /data/router-signing.pem
+      # Heartbeats renew node tokens, but a node that was offline longer than this
+      # can't come back (re-registration answers 409), so keep it generous.
+      RouterAuth__TokenLifetimeMinutes: "1440"
+      RouterAuth__InvokeTokenLifetimeSeconds: "60"
+      Registry__HeartbeatTimeoutSeconds: "90"
+      Database__Path: /data/router.db
+    volumes:
+      - router-data:/data
+    depends_on:
+      auth-node:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mock-coder:
+    build: ./mock-a2a-node
+    image: uniskv2/mock-a2a-node:dev
+    environment: &mock-env
+      ROUTER_URL: http://router:8080
+      REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
+      VERIFY_TOKENS: "1"            # check the router's ES256 tokens against its JWKS
+      HEARTBEAT_SECONDS: "20"
+      TASK_STEP_SECONDS: "1"
+      NODE_ID: mock-coder
+      PUBLIC_URL: http://mock-coder:9000
+      NODE_NAME: Mock coder
+      NODE_DESCRIPTION: Writes and reviews Python code
+      NODE_SKILLS: python code;code review
+      CAPABILITIES: code
+      WORKSPACE_MODES: git,files
+    volumes:
+      - mock-coder-data:/data
+    depends_on:
+      - router
+    restart: unless-stopped
+
+  mock-writer:
+    image: uniskv2/mock-a2a-node:dev
+    environment:
+      <<: *mock-env
+      NODE_ID: mock-writer
+      PUBLIC_URL: http://mock-writer:9000
+      NODE_NAME: Mock writer
+      NODE_DESCRIPTION: Writes documentation, summaries and reports
+      NODE_SKILLS: documentation;summaries
+      CAPABILITIES: docs
+      WORKSPACE_MODES: files
+    volumes:
+      - mock-writer-data:/data
+    depends_on:
+      - router
+      - mock-coder   # same image; built by mock-coder
+    restart: unless-stopped
+
+  # Interaction tests: docker compose -f docker-compose.v2.yml --profile test run --rm tests
+  tests:
+    build: ./integration_tests
+    image: uniskv2/integration-tests:dev
+    profiles: ["test"]
+    environment:
+      ROUTER_URL: http://router:8080
+      AUTH_URL: http://auth-node:8080
+      AUTH_ROUTER_KEY: ${AUTH_ROUTER_KEY:?run python scripts/make_env.py first}
+      ROUTER_REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
+      ADMIN_SECRET_FILE: /secrets/admin-secret
+      MOCK_NODES: mock-coder=http://mock-coder:9000,mock-writer=http://mock-writer:9000
+    volumes:
+      - admin-secret:/secrets:ro
+    depends_on:
+      auth-node:
+        condition: service_healthy
+      router:
+        condition: service_started
+      mock-coder:
+        condition: service_healthy
+      mock-writer:
+        condition: service_healthy
+
+volumes:
+  auth-data:
+  admin-secret:
+  router-data:
+  mock-coder-data:
+  mock-writer-data:
