@@ -378,4 +378,20 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(HttpStatusCode.Unauthorized, (await Beat(t2)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Beat(t3)).StatusCode);
     }
+
+    [Fact]
+    public void NodeHttpClient_HasATimeoutAndAResponseSizeLimit()
+    {
+        using var db = new TestDbHelper();
+        using var factory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Database:Path", db.DbPath);
+            b.UseSetting("A2A:TimeoutSeconds", "7");
+            b.UseSetting("A2A:MaxResponseBytes", "12345");
+        });
+        var http = factory.Services.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IA2AProxyService));
+
+        Assert.Equal(TimeSpan.FromSeconds(7), http.Timeout);
+        Assert.Equal(12345, http.MaxResponseContentBufferSize);
+    }
 }

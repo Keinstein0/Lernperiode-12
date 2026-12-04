@@ -16,6 +16,9 @@ public interface INodeRegistryService
     /// </summary>
     HeartbeatResult RotateHeartbeat(string nodeId, NodeStatus? status, string presentedJti, string newJti, out NodeModel? node);
     NodeModel? GetNode(string nodeId);
+
+    /// <summary>The node, if it is registered, not Offline and heartbeated within the timeout; else null.</summary>
+    NodeModel? GetLiveNode(string nodeId);
     IReadOnlyList<NodeModel> GetActiveNodes();
     bool EvictNode(string nodeId);
 }

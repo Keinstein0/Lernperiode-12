@@ -210,4 +210,18 @@ public class NodeRegistryServiceTests : IDisposable
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.Delete(path);
     }
+
+    [Fact]
+    public void GetLiveNode_OnlyForNodesThatAreNotOfflineAndHeartbeatedRecently()
+    {
+        var reg = CreateRegistry(timeoutSeconds: 90);
+        reg.UpsertNode(MakeNode("fresh"));
+        reg.UpsertNode(MakeNode("stale", lastSeen: DateTimeOffset.UtcNow.AddMinutes(-5)));
+        reg.UpsertNode(MakeNode("off", NodeStatus.Offline));
+
+        Assert.NotNull(reg.GetLiveNode("fresh"));
+        Assert.Null(reg.GetLiveNode("stale"));
+        Assert.Null(reg.GetLiveNode("off"));
+        Assert.Null(reg.GetLiveNode("missing"));
+    }
 }

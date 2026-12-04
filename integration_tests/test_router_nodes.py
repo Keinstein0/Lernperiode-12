@@ -2,6 +2,7 @@
 
 import base64
 import json
+import time
 import uuid
 
 from conftest import ROUTER, EvilNode, Stack, http, message
@@ -259,3 +260,36 @@ def test_a_node_cannot_take_over_another_callers_task(stack: Stack, admin: str, 
         evil_node.forced_id = None
         for n in (victim_id, owner_id, evil_id):
             stack.tool(admin, "admin_delete_node", {"target_node_id": n, "confirm": True})
+
+
+# ── limits ──────────────────────────────────────────────────────────────────
+
+def test_an_oversized_node_answer_is_refused(stack: Stack, admin: str, caller, evil_node: EvilNode):
+    node_id, token = caller
+    big_id = f"big-{uuid.uuid4().hex[:6]}"
+    try:
+        assert stack.register_node(big_id, host_url=evil_node.url)[0] == 200
+        stack.grant(admin, node_id, big_id)
+        evil_node.padding = 50_000_000            # 50 MB; the router's limit is 4 MiB
+        assert not stack.tool(token, "send_task", {"node_id": big_id, "message": message("x")}).ok
+        evil_node.padding = 1000
+        assert stack.tool(token, "send_task", {"node_id": big_id, "message": message("x")}).ok
+    finally:
+        evil_node.padding = 0
+        stack.tool(admin, "admin_delete_node", {"target_node_id": big_id, "confirm": True})
+
+
+def test_tasks_to_an_offline_node_fail_fast(stack: Stack, admin: str, caller, evil_node: EvilNode):
+    node_id, token = caller
+    off_id = f"off-{uuid.uuid4().hex[:6]}"
+    try:
+        _, reg = stack.register_node(off_id, host_url=evil_node.url)
+        stack.grant(admin, node_id, off_id)
+        assert stack.heartbeat(off_id, reg["token"], 2)[0] == 200     # 2 = Offline
+        calls = len(evil_node.calls)
+        t = time.monotonic()
+        assert not stack.tool(token, "send_task", {"node_id": off_id, "message": message("x")}).ok
+        assert time.monotonic() - t < 5
+        assert len(evil_node.calls) == calls                           # the node was never called
+    finally:
+        stack.tool(admin, "admin_delete_node", {"target_node_id": off_id, "confirm": True})

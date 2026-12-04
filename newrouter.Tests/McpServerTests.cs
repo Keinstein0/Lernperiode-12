@@ -26,7 +26,7 @@ public class McpServerTests
         auth.Setup(a => a.FilterNodesAsync("caller-tok", It.IsAny<IReadOnlyList<string>>(), "read", It.IsAny<CancellationToken>()))
             .ReturnsAsync(["b2-1"]);
 
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetActiveNodes()).Returns([
             MakeNode("b2-1", "git"),
             MakeNode("b2-2", "git"),
@@ -51,10 +51,18 @@ public class McpServerTests
         auth.Setup(a => a.EnsurePermissionAsync("b2-1", "read", It.IsAny<CancellationToken>()))
             .ThrowsAsync(new UnauthorizedAccessException("denied"));
 
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
 
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
             DiscoveryMcpServer.GetNodeAsync(auth.Object, registry.Object, "b2-1"));
+    }
+
+    /// <summary>A registry mock where every known node is live (heartbeating).</summary>
+    private static Mock<INodeRegistryService> LiveRegistry()
+    {
+        var registry = new Mock<INodeRegistryService>();
+        registry.Setup(r => r.GetLiveNode(It.IsAny<string>())).Returns((string id) => registry.Object.GetNode(id));
+        return registry;
     }
 
     private static Mock<IAuthService> AuthAs(string callerId)
@@ -71,7 +79,7 @@ public class McpServerTests
     public async Task Task_SendTask_RecordsRoute_AndGetTaskResolvesIt()
     {
         var auth = AuthAs("a4-1");
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
 
         using var testDb = new TestDbHelper();
@@ -97,7 +105,7 @@ public class McpServerTests
         var routing = new TaskRoutingService(testDb.Db);
         routing.RecordTaskRoute("victim-task", "b2-1", callerNodeId: "alice");
 
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("evil")).Returns(MakeNode("evil"));
         var proxy = new Mock<IA2AProxyService>();
         proxy.Setup(p => p.SendMessageAsync("evil", It.IsAny<string>(), It.IsAny<System.Text.Json.JsonElement>(), It.IsAny<CancellationToken>()))
@@ -115,7 +123,7 @@ public class McpServerTests
         using var testDb = new TestDbHelper();
         var routing = new TaskRoutingService(testDb.Db);
         routing.RecordTaskRoute("victim-task", "b2-1", callerNodeId: "alice");
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode(It.IsAny<string>())).Returns((string id) => MakeNode(id));
         var proxy = new Mock<IA2AProxyService>();
 
@@ -135,7 +143,7 @@ public class McpServerTests
         using var testDb = new TestDbHelper();
         var routing = new TaskRoutingService(testDb.Db);
         routing.RecordTaskRoute("t1", "b2-1", callerNodeId: "alice");
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
         var proxy = new Mock<IA2AProxyService>();
         proxy.Setup(p => p.SendMessageAsync("b2-1", It.IsAny<string>(), It.IsAny<System.Text.Json.JsonElement>(), It.IsAny<CancellationToken>()))
@@ -153,7 +161,7 @@ public class McpServerTests
         using var testDb = new TestDbHelper();
         var routing = new TaskRoutingService(testDb.Db);
         routing.RecordTaskRoute("t1", "b2-1", callerNodeId: "alice");
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
         var proxy = new Mock<IA2AProxyService>();
 
@@ -172,7 +180,7 @@ public class McpServerTests
     public async Task Task_GetTask_UnknownTaskId_ThrowsKeyNotFound()
     {
         var auth = new Mock<IAuthService>();
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         using var testDb = new TestDbHelper();
         var routing = new TaskRoutingService(testDb.Db);
         var proxy = new Mock<IA2AProxyService>();
@@ -185,7 +193,7 @@ public class McpServerTests
     public async Task Admin_PromoteAndDelete_RequireConfirmTrue()
     {
         var auth = new Mock<IAuthService>();
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         var routing = new Mock<ITaskRoutingService>();
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -203,7 +211,7 @@ public class McpServerTests
     {
         var auth = new Mock<IAuthService>();
         auth.Setup(a => a.DeleteNodeAsync("b2-1", It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         var routing = new Mock<ITaskRoutingService>();
 
         var deleted = await AdminMcpServer.DeleteNodeAsync(
@@ -218,7 +226,7 @@ public class McpServerTests
     public async Task Task_SendTaskStream_StreamsEventsAndRecordsTaskId()
     {
         var auth = AuthAs("a4-1");
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
 
         using var testDb = new TestDbHelper();
@@ -242,7 +250,7 @@ public class McpServerTests
     [Fact]
     public async Task Task_SendTaskStream_JsonRpcEnvelopeIdIsNotTakenAsTaskId()
     {
-        var registry = new Mock<INodeRegistryService>();
+        var registry = LiveRegistry();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
         using var testDb = new TestDbHelper();
         var routing = new TaskRoutingService(testDb.Db);
@@ -269,5 +277,20 @@ public class McpServerTests
         yield return "data: {\"taskId\":\"task-stream-1\",\"status\":\"WORKING\"}";
         await Task.Yield();
         yield return "data: {\"taskId\":\"task-stream-1\",\"status\":\"COMPLETED\"}";
+    }
+
+    [Fact]
+    public async Task Task_SendTask_ToAnOfflineNode_FailsFastWithoutCallingIt()
+    {
+        var registry = new Mock<INodeRegistryService>();
+        registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
+        registry.Setup(r => r.GetLiveNode("b2-1")).Returns((NodeModel?)null);   // no recent heartbeat
+        using var testDb = new TestDbHelper();
+        var proxy = new Mock<IA2AProxyService>();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => TaskMcpServer.SendTaskAsync(
+            AuthAs("a4-1").Object, registry.Object, new TaskRoutingService(testDb.Db), proxy.Object, "b2-1", Json(new { role = "user" })));
+        Assert.Contains("offline", ex.Message);
+        proxy.VerifyNoOtherCalls();
     }
 }

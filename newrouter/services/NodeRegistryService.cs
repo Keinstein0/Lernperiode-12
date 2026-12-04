@@ -139,6 +139,16 @@ public sealed class NodeRegistryService : INodeRegistryService
         return reader.Read() ? ReadNode(reader) : null;
     }
 
+    public NodeModel? GetLiveNode(string nodeId)
+    {
+        var node = GetNode(nodeId);
+        return node is not null &&
+               node.Status != NodeStatus.Offline &&
+               node.LastSeen >= DateTimeOffset.UtcNow - _heartbeatTimeout
+            ? node
+            : null;
+    }
+
     public IReadOnlyList<NodeModel> GetActiveNodes()
     {
         var cutoffMs = (DateTimeOffset.UtcNow - _heartbeatTimeout).ToUnixTimeMilliseconds();

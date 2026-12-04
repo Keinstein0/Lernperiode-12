@@ -69,8 +69,7 @@ public sealed class DiscoveryMcpServer
         CancellationToken ct = default)
     {
         await authService.EnsurePermissionAsync(node_id, "read", ct);
-        var node = registry.GetNode(node_id)
-            ?? throw new KeyNotFoundException($"Node '{node_id}' not found in registry.");
+        var node = TaskMcpServer.LiveNode(registry, node_id);
 
         return await a2aProxy.GetExtendedAgentCardAsync(node_id, node.HostUrl, ct);
     }

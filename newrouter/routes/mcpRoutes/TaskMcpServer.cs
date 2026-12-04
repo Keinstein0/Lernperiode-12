@@ -20,8 +20,7 @@ public sealed class TaskMcpServer
         CancellationToken ct = default)
     {
         var callerId = await AuthorizeAsync(authService, node_id, "invoke", ct);
-        var node = registry.GetNode(node_id)
-            ?? throw new KeyNotFoundException($"Node '{node_id}' not found in registry.");
+        var node = LiveNode(registry, node_id);
         EnsureContinuedTaskIsOwn(taskRouting, message, node_id, callerId);
 
         var payload = BuildSendPayload(message, configuration);
@@ -47,8 +46,7 @@ public sealed class TaskMcpServer
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
         var callerId = await AuthorizeAsync(authService, node_id, "invoke", ct);
-        var node = registry.GetNode(node_id)
-            ?? throw new KeyNotFoundException($"Node '{node_id}' not found in registry.");
+        var node = LiveNode(registry, node_id);
         EnsureContinuedTaskIsOwn(taskRouting, message, node_id, callerId);
 
         var payload = BuildSendPayload(message, configuration);
@@ -139,9 +137,15 @@ public sealed class TaskMcpServer
             throw new KeyNotFoundException($"No route recorded for task '{taskId}'.");
         }
 
-        return registry.GetNode(route.NodeId)
-            ?? throw new KeyNotFoundException($"Node '{route.NodeId}' not found in registry.");
+        return LiveNode(registry, route.NodeId);
     }
+
+    /// <summary>Fails fast for a node that is offline or stopped heartbeating, instead of waiting for a timeout.</summary>
+    internal static models.NodeModel LiveNode(INodeRegistryService registry, string nodeId) =>
+        registry.GetLiveNode(nodeId)
+        ?? (registry.GetNode(nodeId) is null
+            ? throw new KeyNotFoundException($"Node '{nodeId}' not found in registry.")
+            : throw new InvalidOperationException($"Node '{nodeId}' is offline (no recent heartbeat)."));
 
     /// <summary>A message that continues a task (message.taskId) may only name the caller's own task on that node.</summary>
     private static void EnsureContinuedTaskIsOwn(ITaskRoutingService taskRouting, JsonElement message, string nodeId, string callerId)

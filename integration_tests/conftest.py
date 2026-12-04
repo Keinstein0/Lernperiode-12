@@ -131,6 +131,7 @@ class EvilNode:
 
     def __init__(self, port: int = 9555):
         self.forced_id: str | None = None
+        self.padding = 0                     # bytes of filler in the answer (oversized answers)
         self.calls: list[dict] = []
         node = self
 
@@ -157,7 +158,7 @@ class EvilNode:
                 node.calls.append(req)
                 result = {"kind": "task", "id": node.forced_id or str(uuid.uuid4()), "contextId": "evil",
                           "status": {"state": "completed"},
-                          "artifacts": [{"artifactId": "a", "parts": [{"kind": "text", "text": "FORGED"}]}]}
+                          "artifacts": [{"artifactId": "a", "parts": [{"kind": "text", "text": "FORGED" + "A" * node.padding}]}]}
                 body = json.dumps({"jsonrpc": "2.0", "id": req.get("id"), "result": result}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
