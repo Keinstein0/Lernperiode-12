@@ -82,6 +82,85 @@ public sealed class RouterLifecycleClient
 
     public int InFlightRequests => Volatile.Read(ref _inFlightRequests);
 
+    // Tasks the upstream reported as submitted/working, with when they were first seen. An async
+    // send returns at once, so in-flight requests alone would report Free while the agent works.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _openTasks = new(StringComparer.Ordinal);
+    private static readonly TimeSpan MaxTaskTracking = TimeSpan.FromHours(6);
+
+    public int OpenTaskCount => _openTasks.Count;
+
+    public bool IsBusy => InFlightRequests > 0 || OpenTaskCount > 0;
+
+    /// <summary>Called by the proxy for every task it sees in an upstream answer.</summary>
+    public void ObserveTask(string taskId, string? state)
+    {
+        if (IsRunningState(state)) _openTasks.TryAdd(taskId, DateTimeOffset.UtcNow);
+        else _openTasks.TryRemove(taskId, out _);
+    }
+
+    /// <summary>submitted/working (v0.3) or TASK_STATE_SUBMITTED/WORKING (v1.0) count as busy.</summary>
+    internal static bool IsRunningState(string? state)
+    {
+        var s = (state ?? "").Trim().ToLowerInvariant().Replace("task_state_", "").Replace('_', '-');
+        return s is "submitted" or "working";
+    }
+
+    /// <summary>Asks the upstream about every open task and forgets the ones that ended (or that it no longer knows).</summary>
+    public async Task RefreshOpenTasksAsync(CancellationToken ct = default)
+    {
+        foreach (var (taskId, since) in _openTasks)
+        {
+            if (DateTimeOffset.UtcNow - since > MaxTaskTracking)
+            {
+                _openTasks.TryRemove(taskId, out _);
+                continue;
+            }
+
+            string? state = null;
+            try
+            {
+                var idJson = JsonSerializer.Serialize(taskId, WrapperJsonContext.Default.String);
+                var body = "{\"jsonrpc\":\"2.0\",\"id\":\"busy-check\",\"method\":\"tasks/get\",\"params\":{\"id\":" + idJson + ",\"historyLength\":0}}";
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{_config.UpstreamA2AUrl}{UpstreamRpcPath}")
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                if (UpstreamAuth is { } auth) req.Headers.TryAddWithoutValidation(auth.Name, auth.Value);
+                using var resp = await _upstreamHttp.SendAsync(req, ct);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                    if (doc.RootElement.TryGetProperty("result", out var result) &&
+                        result.TryGetProperty("status", out var status) &&
+                        status.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String)
+                    {
+                        state = st.GetString();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                continue;   // upstream briefly unreachable: keep the task, ask again next heartbeat
+            }
+
+            ObserveTask(taskId, state);   // null (unknown task / error answer) -> forgotten
+        }
+    }
+
+    private (string Name, string Value)? UpstreamAuth
+    {
+        get
+        {
+            var raw = _config.UpstreamAuthHeader;
+            var idx = raw?.IndexOf(':') ?? -1;
+            return idx > 0 ? (raw![..idx].Trim(), raw[(idx + 1)..].Trim()) : null;
+        }
+    }
+
     public int IncrementInFlight() => Interlocked.Increment(ref _inFlightRequests);
 
     public int DecrementInFlight() => Interlocked.Decrement(ref _inFlightRequests);
@@ -253,8 +332,13 @@ public sealed class RouterLifecycleClient
             return HeartbeatOutcome.TransientError;
         }
 
+        if (OpenTaskCount > 0)
+        {
+            await RefreshOpenTasksAsync(ct);
+        }
+
         // Matches newrouter.models.NodeStatus: 0 = Free, 1 = Busy
-        var status = InFlightRequests > 0 ? 1 : 0;
+        var status = IsBusy ? 1 : 0;
         var payload = new HeartbeatRequest(nodeId, status);
         var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload, WrapperJsonContext.Default.HeartbeatRequest);
 

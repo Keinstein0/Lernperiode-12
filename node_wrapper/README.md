@@ -6,6 +6,8 @@ A tiny, zero-reflection **.NET Native AOT** adapter that turns any standard A2A 
 2. Polls the upstream server's `/.well-known/agent-card.json` (with fallback to `/.well-known/agent.json`) and auto-detects its JSON-RPC path (`/` or `/a2a`).
 3. Fetches `newrouter`'s public signing key (`GET /.well-known/jwks.json`) and registers via `POST /nodes/register`.
 4. Sends periodic heartbeats (`POST /nodes/heartbeat`) with automatic `Free`/`Busy` status tracking and sliding token renewal.
+   `Busy` means a request is in flight or a task the upstream reported as `submitted`/`working` hasn't ended; before each
+   heartbeat the wrapper asks the upstream (`tasks/get`) about those tasks, and forgets ones that ended or that it no longer knows.
    Node id, router token and the node's secret (handed out at the first registration) are kept in `STATE_FILE`, so a
    restarted wrapper resumes with its saved token, and re-registers with its secret if the router no longer accepts
    the token (e.g. after a router key change). If the secret is rejected (the node was deleted), it registers anew.

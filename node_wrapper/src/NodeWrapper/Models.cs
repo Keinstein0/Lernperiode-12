@@ -68,4 +68,5 @@ public sealed record ErrorResponse(string Error);
 [JsonSerializable(typeof(ErrorResponse))]
 [JsonSerializable(typeof(WrapperState))]
 [JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class WrapperJsonContext : JsonSerializerContext;
