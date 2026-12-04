@@ -27,6 +27,14 @@ public sealed record HeartbeatRequest(
     NodeStatus? Status
 );
 
+public enum HeartbeatResult
+{
+    Ok,
+    NotFound,
+    /// <summary>A valid signature, but not the node's current token (renewed or replaced since).</summary>
+    StaleToken
+}
+
 public sealed record HeartbeatResponse(
     bool Ok,
     DateTimeOffset LastSeen,

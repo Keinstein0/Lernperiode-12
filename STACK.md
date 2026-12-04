@@ -61,11 +61,18 @@ on a network the router can reach but nodes can't name. The router also only pas
 JSON-RPC answer to its own request (matching `id`), so another internal service's responses
 can't be read through it.
 
+**Node tokens rotate.** Each heartbeat answer carries a new token, which replaces the one just
+used: the router stores the current token's `jti` per node, so any older token (and any token
+from before a re-registration) gets `401`. A leaked token works only until the real node's next
+heartbeat; whichever side then holds the stale token gets `401`, and the real node re-registers
+with its secret, which ends the thief's chain. A node must therefore always use the token from
+the latest heartbeat answer (the mock node and the wrapper do).
+
 ## Tests
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 79 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 83 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |

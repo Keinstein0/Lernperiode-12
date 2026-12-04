@@ -85,7 +85,7 @@ public static class NodeLifecycleRoutes
             newSecret = authNode.OneTimeSecret;
         }
 
-        var (routerToken, expiresAt) = tokenService.IssueNodeHeartbeatToken(nodeId);
+        var (routerToken, expiresAt, tokenJti) = tokenService.IssueNodeHeartbeatTokenWithId(nodeId);
         var embedding = embeddingService.ComputeAgentCardEmbedding(request.AgentCard);
 
         var node = new NodeModel
@@ -101,6 +101,7 @@ public static class NodeLifecycleRoutes
         };
 
         registry.UpsertNode(node);
+        registry.SetTokenJti(nodeId, tokenJti);   // every earlier token of this node stops working
 
         return TypedResults.Ok(new RegisterNodeResponse(nodeId, routerToken, expiresAt, newSecret));
     }
@@ -132,18 +133,20 @@ public static class NodeLifecycleRoutes
         }
 
         var token = authHeader["Bearer ".Length..].Trim();
-        if (!tokenService.ValidateNodeHeartbeatToken(token, request.NodeId))
+        if (!tokenService.ValidateNodeHeartbeatToken(token, request.NodeId, out var presentedJti))
         {
             return TypedResults.Unauthorized();
         }
 
-        var updated = registry.UpdateHeartbeat(request.NodeId, request.Status);
-        if (updated is null)
+        // Rotation: the renewed token replaces the presented one, which stops working at once.
+        // A leaked token is good only until the real node's next heartbeat; whichever side then
+        // holds a stale token gets 401 (the real node re-registers with its secret).
+        var (renewedToken, renewedExpiresAt, renewedJti) = tokenService.IssueNodeHeartbeatTokenWithId(request.NodeId);
+        return registry.RotateHeartbeat(request.NodeId, request.Status, presentedJti!, renewedJti, out var updated) switch
         {
-            return TypedResults.NotFound();
-        }
-
-        var (renewedToken, renewedExpiresAt) = tokenService.IssueNodeHeartbeatToken(request.NodeId);
-        return TypedResults.Ok(new HeartbeatResponse(true, updated.LastSeen, renewedToken, renewedExpiresAt));
+            HeartbeatResult.Ok => TypedResults.Ok(new HeartbeatResponse(true, updated!.LastSeen, renewedToken, renewedExpiresAt)),
+            HeartbeatResult.NotFound => TypedResults.NotFound(),
+            _ => TypedResults.Unauthorized()
+        };
     }
 }

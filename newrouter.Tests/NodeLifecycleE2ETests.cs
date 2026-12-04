@@ -344,4 +344,38 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await back.Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Token);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/heartbeat", new HeartbeatRequest("b2-lost", NodeStatus.Free))).StatusCode);
     }
+
+    [Fact]
+    public async Task Heartbeat_RenewedTokenReplacesTheOldOne_AndReRegistrationRevokesBoth()
+    {
+        var auth = AuthWithNode("b2-rot", "sk_rot");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+
+        async Task<HttpResponseMessage> Beat(string token)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/nodes/heartbeat")
+            {
+                Content = JsonContent.Create(new HeartbeatRequest("b2-rot", NodeStatus.Free))
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return await client.SendAsync(req);
+        }
+
+        var t0 = (await (await client.PostAsJsonAsync("/nodes/register", Reg("b2-rot", "http://n:1"))).Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Token;
+        var r1 = await Beat(t0);
+        Assert.Equal(HttpStatusCode.OK, r1.StatusCode);
+        var t1 = (await r1.Content.ReadFromJsonAsync<HeartbeatResponse>())!.Token!;
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Beat(t0)).StatusCode);   // the old token is dead
+        var r2 = await Beat(t1);
+        Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
+        var t2 = (await r2.Content.ReadFromJsonAsync<HeartbeatResponse>())!.Token!;
+
+        // re-registering (e.g. the real node after noticing a stolen token) kills the whole chain
+        var t3 = (await (await client.PostAsJsonAsync("/nodes/register", Reg("b2-rot", "http://n:1", "sk_rot"))).Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Token;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Beat(t2)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Beat(t3)).StatusCode);
+    }
 }

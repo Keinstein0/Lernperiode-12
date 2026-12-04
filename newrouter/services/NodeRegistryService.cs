@@ -77,6 +77,51 @@ public sealed class NodeRegistryService : INodeRegistryService
         return reader.Read() ? ReadNode(reader) : null;
     }
 
+    public void SetTokenJti(string nodeId, string jti)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE nodes SET token_jti = $jti WHERE node_id = $nodeId;";
+        cmd.Parameters.AddWithValue("$nodeId", nodeId);
+        cmd.Parameters.AddWithValue("$jti", jti);
+        cmd.ExecuteNonQuery();
+    }
+
+    public HeartbeatResult RotateHeartbeat(string nodeId, NodeStatus? status, string presentedJti, string newJti, out NodeModel? node)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        // One statement, so two heartbeats with the same token can't both win.
+        cmd.CommandText = """
+            UPDATE nodes
+            SET status = COALESCE($status, status),
+                last_seen_ms = $lastSeenMs,
+                token_jti = $newJti
+            WHERE node_id = $nodeId
+              AND (token_jti IS NULL OR token_jti = $presentedJti)
+            RETURNING node_id, host_url, capabilities_json, workspace_modes_json,
+                      agent_card_json, status, last_seen_ms, embedding;
+            """;
+
+        cmd.Parameters.AddWithValue("$nodeId", nodeId);
+        cmd.Parameters.AddWithValue("$status", status.HasValue ? (int)status.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$lastSeenMs", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        cmd.Parameters.AddWithValue("$presentedJti", presentedJti);
+        cmd.Parameters.AddWithValue("$newJti", newJti);
+
+        using (var reader = cmd.ExecuteReader())
+        {
+            if (reader.Read())
+            {
+                node = ReadNode(reader);
+                return HeartbeatResult.Ok;
+            }
+        }
+
+        node = null;
+        return GetNode(nodeId) is null ? HeartbeatResult.NotFound : HeartbeatResult.StaleToken;
+    }
+
     public NodeModel? GetNode(string nodeId)
     {
         using var conn = _db.OpenConnection();

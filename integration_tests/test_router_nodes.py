@@ -60,6 +60,7 @@ def test_heartbeat_renews_the_token(stack: Stack, admin: str):
         assert status == 200 and beat["token"] and beat["expiresAt"], beat
         assert beat["token"] != reg["token"]
         assert stack.heartbeat(node_id, beat["token"], 0)[0] == 200      # the renewed token works
+        assert stack.heartbeat(node_id, reg["token"], 0)[0] == 401       # the replaced one is dead (R4)
     finally:
         stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
 
