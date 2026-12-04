@@ -33,8 +33,10 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         mockAuth.Setup(a => a.ValidateRouterNodeToken("valid-router-token", "b2-other"))
             .Returns(false);
 
+        using var testDb = new TestDbHelper();
         using var client = _factory.WithWebHostBuilder(builder =>
         {
+            builder.UseSetting("Database:Path", testDb.DbPath);
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IAuthService>();
@@ -82,8 +84,10 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         mockAuth.Setup(a => a.ValidateRouterNodeToken("valid-tok", "b2-existing"))
             .Returns(true);
 
+        using var testDb = new TestDbHelper();
         using var customFactory = _factory.WithWebHostBuilder(builder =>
         {
+            builder.UseSetting("Database:Path", testDb.DbPath);
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IAuthService>();
@@ -116,7 +120,11 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
     [Fact]
     public async Task Register_MissingOrInvalidRegistrationToken_ReturnsUnauthorized()
     {
-        using var client = _factory.CreateClient();
+        using var testDb = new TestDbHelper();
+        using var client = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Database:Path", testDb.DbPath);
+        }).CreateClient();
         var regReq = new RegisterNodeRequest("b2-unauth", "http://b2-unauth:8080", null, null, new AgentCard { Name = "Unauth", Description = "Unauth" });
 
         var missingResp = await client.PostAsJsonAsync("/nodes/register", regReq);

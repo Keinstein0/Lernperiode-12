@@ -2,12 +2,16 @@ using newrouter.services;
 
 namespace newrouter.Tests;
 
-public class TaskRoutingServiceTests
+public class TaskRoutingServiceTests : IDisposable
 {
+    private readonly TestDbHelper _testDb = new();
+
+    public void Dispose() => _testDb.Dispose();
+
     [Fact]
     public void RecordAndResolve_ReturnsMappedNodeId()
     {
-        var svc = new TaskRoutingService();
+        var svc = new TaskRoutingService(_testDb.Db);
         svc.RecordTaskRoute("task-1", "b2-1");
 
         Assert.Equal("b2-1", svc.ResolveNodeId("task-1"));
@@ -17,7 +21,7 @@ public class TaskRoutingServiceTests
     [Fact]
     public void RemoveRoutesForNode_OnlyRemovesMatchingNodeRoutes()
     {
-        var svc = new TaskRoutingService();
+        var svc = new TaskRoutingService(_testDb.Db);
         svc.RecordTaskRoute("t1", "b2-1");
         svc.RecordTaskRoute("t2", "b2-1");
         svc.RecordTaskRoute("t3", "b2-2");

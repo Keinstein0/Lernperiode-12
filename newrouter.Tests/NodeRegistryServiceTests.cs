@@ -1,22 +1,17 @@
 using A2A;
-using Microsoft.Extensions.Configuration;
 using newrouter.models;
 using newrouter.services;
 
 namespace newrouter.Tests;
 
-public class NodeRegistryServiceTests
+public class NodeRegistryServiceTests : IDisposable
 {
-    private static NodeRegistryService CreateRegistry(int timeoutSeconds = 90)
-    {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Registry:HeartbeatTimeoutSeconds"] = timeoutSeconds.ToString()
-            })
-            .Build();
-        return new NodeRegistryService(config);
-    }
+    private readonly TestDbHelper _testDb = new();
+
+    private NodeRegistryService CreateRegistry(int timeoutSeconds = 90) =>
+        new(_testDb.Db, _testDb.CreateConfiguration(timeoutSeconds));
+
+    public void Dispose() => _testDb.Dispose();
 
     private static NodeModel MakeNode(string id, NodeStatus status = NodeStatus.Free, DateTimeOffset? lastSeen = null) =>
         new()
