@@ -1,0 +1,40 @@
+name: Feature / Task
+description: Propose a feature, protocol change, or work package
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - newrouter
+        - auth_node
+        - node_wrapper
+        - node_builder
+        - frontend
+        - mock-mcp-server
+        - docs / CI
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal / Motivation
+      description: What problem does this solve or what capability does it add?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed approach
+      description: High-level design, endpoints, env vars, or UX notes (optional).
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] ...
+        - [ ] Tests added / updated
