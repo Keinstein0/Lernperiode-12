@@ -1,9 +1,0 @@
-# Context is the repo root: send only the router's sources.
-*
-!newrouter/
-newrouter/bin/
-newrouter/obj/
-newrouter/**/*.db
-newrouter/**/*.db-wal
-newrouter/**/*.db-shm
-newrouter/.vs/

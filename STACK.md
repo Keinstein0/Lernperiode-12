@@ -12,7 +12,7 @@
 
 | Service | Code | What it is |
 |---|---|---|
-| `router` | [`newrouter/`](newrouter) | The MCP server for clients and the A2A proxy to nodes. Unchanged; built via [`docker/router.Dockerfile`](docker/router.Dockerfile) (see the known issues below) |
+| `router` | [`newrouter/`](newrouter) | The MCP server for clients and the A2A proxy to nodes. Built from [`newrouter/Dockerfile`](newrouter/Dockerfile) |
 | `auth-node` | [`auth_node/`](auth_node) | Identities, tokens and permissions. Speaks the router's contract |
 | `auth-bootstrap` | same image | One-shot step that creates the first admin and puts its secret in the `admin-secret` volume |
 | `mock-coder`, `mock-writer` | [`mock-a2a-node/`](mock-a2a-node) | Simulated worker nodes with different agent cards. A test double for the router; real agents go behind [`node_wrapper/`](node_wrapper) |
@@ -148,8 +148,5 @@ bug and security review.
    work (there's no `JsonStringEnumConverter`).
 5. *(xfail)* **All tool errors look the same.** Every error reaches the client as "An error occurred
    invoking '…'", because plain exceptions are hidden by the MCP SDK.
-6. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
-   also drops `newrouter/data/RouterDb.cs`. Ignoring `data/*.db*` instead of `data/` fixes it;
-   then `docker/router.Dockerfile` can be deleted and compose can point at `./newrouter`.
-7. **Clients can't log in through the router.** There's no login route, so clients can only
+6. **Clients can't log in through the router.** There's no login route, so clients can only
    get tokens from the Auth node directly (see `get_token.py`).

@@ -36,9 +36,7 @@ services:
     restart: unless-stopped
 
   router:
-    build:
-      context: .
-      dockerfile: docker/router.Dockerfile   # newrouter/Dockerfile can't build yet, see that file
+    build: ./newrouter
     image: uniskv2/router:dev
     ports:
       - "127.0.0.1:8080:8080"
