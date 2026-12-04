@@ -166,4 +166,24 @@ public class WrapperStateTests : IDisposable
             Assert.False(elsewhere.LoadState());
         }
     }
+
+    [Fact]
+    public async Task WithoutANodeId_TheAssignedIdIsReused_InsteadOfRegisteringANewNode()
+    {
+        var router = new FakeRouter();
+        var (first, r1, u1, v1) = Wrapper(router, Config(nodeId: null));
+        using (r1) using (u1) using (v1) await first.InitializeAsync();
+        Assert.Equal(JsonValueKind.Null, router.Registrations[0].GetProperty("nodeId").ValueKind);   // router assigns one
+
+        var (restarted, r2, u2, v2) = Wrapper(router, Config(nodeId: null));
+        using (r2) using (u2) using (v2) await restarted.InitializeAsync();
+        Assert.Single(router.Registrations);                       // resumed, no new node
+        Assert.Equal("b2-coder", restarted.NodeId);
+
+        router.HeartbeatStatus = HttpStatusCode.Unauthorized;      // and when it must re-register ...
+        var (again, r3, u3, v3) = Wrapper(router, Config(nodeId: null));
+        using (r3) using (u3) using (v3) await again.InitializeAsync();
+        Assert.Equal("b2-coder", router.Registrations[1].GetProperty("nodeId").GetString());   // ... it keeps its id
+        Assert.Equal("sk_first", router.Registrations[1].GetProperty("secret").GetString());
+    }
 }

@@ -29,7 +29,7 @@ docker build -t unisk-wrapper:latest ./node_wrapper
 | `UPSTREAM_A2A_URL` | No | `http://127.0.0.1:8000` | Base URL of the native A2A server |
 | `NODE_PUBLIC_URL` | No | `http://127.0.0.1:<LISTEN_PORT>` | URL advertised as `hostUrl` to `newrouter` |
 | `LISTEN_PORT` | No | `9000` | Port `unisk-wrapper` listens on |
-| `NODE_ID` | No | router-assigned | Requested node ID |
+| `NODE_ID` | No | router-assigned | Requested node ID. Without it, the id the router assigns is kept in `STATE_FILE` and reused after a restart |
 | `REGISTRATION_TOKEN` | No | — | Sent as `X-Registration-Token` on `POST /nodes/register` |
 | `ROUTER_ISSUER` | No | `uniskv2-router` | Expected `iss` claim in Router invoke JWTs |
 | `HEARTBEAT_INTERVAL_SECONDS` | No | `30` | Heartbeat cadence |

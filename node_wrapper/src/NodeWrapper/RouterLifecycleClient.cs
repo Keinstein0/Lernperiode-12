@@ -333,7 +333,11 @@ public sealed class RouterLifecycleClient
         await RegisterAsync(card, ct);
     }
 
-    /// <summary>Restores node id, token and secret from STATE_FILE when they belong to this router and node.</summary>
+    /// <summary>
+    /// Restores node id, token and secret from STATE_FILE when they belong to this router and node.
+    /// Without a configured NODE_ID, the id the router assigned earlier is reused, so a restart
+    /// doesn't leave an orphaned node behind.
+    /// </summary>
     internal bool LoadState()
     {
         if (_config.StateFile is null || !File.Exists(_config.StateFile)) return false;
@@ -342,7 +346,7 @@ public sealed class RouterLifecycleClient
             var state = JsonSerializer.Deserialize(File.ReadAllBytes(_config.StateFile), WrapperJsonContext.Default.WrapperState);
             if (state is null ||
                 !string.Equals(state.RouterUrl, _config.RouterUrl, StringComparison.Ordinal) ||
-                !string.Equals(state.NodeId, _config.NodeId, StringComparison.Ordinal))
+                (_config.NodeId is not null && !string.Equals(state.NodeId, _config.NodeId, StringComparison.Ordinal)))
             {
                 return false;
             }
