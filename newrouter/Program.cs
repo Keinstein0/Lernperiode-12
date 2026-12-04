@@ -5,6 +5,7 @@ using newrouter.services;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<IRouterTokenService, RouterTokenService>();
 builder.Services.AddHttpClient<IAuthService, AuthService>();
 builder.Services.AddHttpClient<IA2AProxyService, A2AProxyService>();
 builder.Services.AddSingleton<RouterDb>();

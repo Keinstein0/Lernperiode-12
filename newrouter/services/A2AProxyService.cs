@@ -9,12 +9,12 @@ namespace newrouter.services;
 public sealed class A2AProxyService : IA2AProxyService
 {
     private readonly HttpClient _http;
-    private readonly IAuthService _authService;
+    private readonly IRouterTokenService _tokenService;
 
-    public A2AProxyService(HttpClient http, IAuthService authService)
+    public A2AProxyService(HttpClient http, IRouterTokenService tokenService)
     {
         _http = http;
-        _authService = authService;
+        _tokenService = tokenService;
     }
 
     public async Task<AgentCard> GetExtendedAgentCardAsync(string nodeId, string hostUrl, CancellationToken ct = default)
@@ -86,7 +86,7 @@ public sealed class A2AProxyService : IA2AProxyService
 
     private HttpRequestMessage CreateJsonRpcRequest(string nodeId, string hostUrl, string method, object @params)
     {
-        var (token, _) = _authService.IssueRouterNodeToken(nodeId);
+        var (token, _) = _tokenService.IssueNodeInvokeToken(nodeId);
         var req = new HttpRequestMessage(HttpMethod.Post, hostUrl.TrimEnd('/'));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Content = JsonContent.Create(new

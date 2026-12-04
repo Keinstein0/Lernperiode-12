@@ -23,5 +23,7 @@ public sealed record HeartbeatRequest(
 
 public sealed record HeartbeatResponse(
     bool Ok,
-    DateTimeOffset LastSeen
+    DateTimeOffset LastSeen,
+    string? Token = null,
+    DateTimeOffset? ExpiresAt = null
 );
