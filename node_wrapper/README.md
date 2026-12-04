@@ -14,8 +14,8 @@ A tiny, zero-reflection **.NET Native AOT** adapter that turns any standard A2A 
 # Build the wrapper image once
 docker build -t unisk-wrapper:latest ./node_wrapper
 
-# Wrap a third-party A2A image (e.g. mock-agent)
-./node_wrapper/unisk-wrap.sh ghcr.io/inference-gateway/mock-agent:latest unisk-mock-agent:latest --upstream-port 8080
+# Wrap a third-party A2A image using the standalone node_builder tool
+./node_builder/unisk-wrap.sh ghcr.io/inference-gateway/mock-agent:latest unisk-mock-agent:latest --upstream-port 8080
 ```
 
 ## Environment Variables

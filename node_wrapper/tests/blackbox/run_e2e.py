@@ -15,6 +15,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WRAPPER_DIR = HERE.parent.parent
+REPO_ROOT = WRAPPER_DIR.parent
+BUILDER_SCRIPT = REPO_ROOT / "node_builder" / "unisk-wrap.sh"
 COMPOSE_FILE = HERE / "docker-compose.e2e.yml"
 
 ROUTER_URL = "http://127.0.0.1:18080"
@@ -62,7 +64,7 @@ def main():
     # 1. Build wrapper image + wrap real third-party mock-agent image
     run(["docker", "build", "-t", "unisk-wrapper:latest", str(WRAPPER_DIR)])
     run([
-        str(WRAPPER_DIR / "unisk-wrap.sh"),
+        str(BUILDER_SCRIPT),
         BASE_IMAGE,
         "unisk-mock-agent:e2e",
         "--upstream-port",

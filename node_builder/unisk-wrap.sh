@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# UniSKv2 Node Builder (`unisk-wrap.sh`)
 # Wraps any existing A2A Docker image with /unisk-wrapper in single-container (--exec) mode.
+#
 # Usage:
 #   ./unisk-wrap.sh <base-image> <target-tag> [options]
 #
@@ -22,7 +24,7 @@ BASE_IMAGE="$1"
 TARGET_TAG="$2"
 shift 2
 
-WRAPPER_IMAGE="unisk-wrapper:latest"
+WRAPPER_IMAGE="${UNISK_WRAPPER_IMAGE:-unisk-wrapper:latest}"
 UPSTREAM_PORT="8000"
 LISTEN_PORT="9000"
 UPSTREAM_RPC_PATH=""
@@ -48,8 +50,14 @@ fi
 
 if ! docker image inspect "$WRAPPER_IMAGE" >/dev/null 2>&1; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    echo "Wrapper image '$WRAPPER_IMAGE' not found locally; building from $SCRIPT_DIR..."
-    docker build -t "$WRAPPER_IMAGE" "$SCRIPT_DIR"
+    SIBLING_WRAPPER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/node_wrapper"
+    if [[ -f "$SIBLING_WRAPPER_DIR/Dockerfile" && "$WRAPPER_IMAGE" == "unisk-wrapper:"* ]]; then
+        echo "Wrapper image '$WRAPPER_IMAGE' not found locally; building from $SIBLING_WRAPPER_DIR..."
+        docker build -t "$WRAPPER_IMAGE" "$SIBLING_WRAPPER_DIR"
+    else
+        echo "Pulling wrapper image $WRAPPER_IMAGE..."
+        docker pull "$WRAPPER_IMAGE"
+    fi
 fi
 
 RAW_ENTRYPOINT="$(docker inspect --format '{{json .Config.Entrypoint}}' "$BASE_IMAGE")"
@@ -73,6 +81,8 @@ trap 'rm -rf "$TMPDIR"' EXIT
 {
     echo "FROM ${BASE_IMAGE}"
     echo "COPY --from=${WRAPPER_IMAGE} /unisk-wrapper /unisk-wrapper"
+    echo "LABEL org.unisk.type=\"a2a-node\" \\"
+    echo "      org.unisk.wrapped-from=\"${BASE_IMAGE}\""
     echo "ENV UPSTREAM_A2A_URL=http://127.0.0.1:${UPSTREAM_PORT} \\"
     echo "    LISTEN_PORT=${LISTEN_PORT}"
     if [[ -n "$UPSTREAM_RPC_PATH" ]]; then
