@@ -30,6 +30,7 @@ builder.Services
 
 var app = builder.Build();
 
+app.UseRegistrationSizeLimit();
 app.UseAuthorization();
 
 app.MapNodeLifecycleEndpoints();

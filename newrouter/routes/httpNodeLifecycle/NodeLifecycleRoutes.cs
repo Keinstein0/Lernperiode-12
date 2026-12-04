@@ -7,6 +7,38 @@ namespace newrouter.routes.httpNodeLifecycle;
 
 public static class NodeLifecycleRoutes
 {
+    /// <summary>
+    /// Caps the size of a registration (agent card and all) at Registry:MaxRegistrationBytes
+    /// (default 256 KiB): every get_nodes call reads every stored card. Must run before the endpoint.
+    /// </summary>
+    public static IApplicationBuilder UseRegistrationSizeLimit(this IApplicationBuilder app)
+    {
+        var max = app.ApplicationServices.GetRequiredService<IConfiguration>()
+            .GetValue("Registry:MaxRegistrationBytes", 256L * 1024);
+        return app.Use(async (ctx, next) =>
+        {
+            if (HttpMethods.IsPost(ctx.Request.Method) &&
+                ctx.Request.Path.Equals("/nodes/register", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ctx.Request.ContentLength > max)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    await ctx.Response.WriteAsJsonAsync(new { error = $"Registration is larger than {max} bytes." });
+                    return;
+                }
+
+                // chunked bodies: Kestrel stops reading past the limit
+                var feature = ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if (feature is { IsReadOnly: false })
+                {
+                    feature.MaxRequestBodySize = max;
+                }
+            }
+
+            await next();
+        });
+    }
+
     public static IEndpointRouteBuilder MapNodeLifecycleEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/.well-known/jwks.json", (IRouterTokenService tokenService) =>

@@ -394,4 +394,27 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         Assert.Equal(TimeSpan.FromSeconds(7), http.Timeout);
         Assert.Equal(12345, http.MaxResponseContentBufferSize);
     }
+
+    [Fact]
+    public async Task Registration_LargerThanTheLimit_IsRefusedWith413()
+    {
+        var auth = AuthWithNode("b2-big", "sk");
+        using var db = new TestDbHelper();
+        using var factory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Database:Path", db.DbPath);
+            b.UseSetting("Registry:MaxRegistrationBytes", "20000");
+            b.ConfigureServices(s => { s.RemoveAll<IAuthService>(); s.AddSingleton(auth.Object); });
+        });
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Registration-Token", "dev-registration-token");
+
+        var big = Reg("b2-big", "http://n:1") with { AgentCard = new AgentCard { Name = "b2-big", Description = new string('x', 50_000) } };
+        using var content = new StringContent(JsonSerializer.Serialize(big, new JsonSerializerOptions(JsonSerializerDefaults.Web)), System.Text.Encoding.UTF8, "application/json");
+        var resp = await client.PostAsync("/nodes/register", content);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, resp.StatusCode);
+        auth.Verify(a => a.RegisterNodeAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-big", "http://n:1"))).StatusCode);
+    }
 }

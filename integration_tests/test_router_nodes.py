@@ -293,3 +293,32 @@ def test_tasks_to_an_offline_node_fail_fast(stack: Stack, admin: str, caller, ev
         assert len(evil_node.calls) == calls                           # the node was never called
     finally:
         stack.tool(admin, "admin_delete_node", {"target_node_id": off_id, "confirm": True})
+
+
+def test_oversized_registrations_are_refused(stack: Stack, admin: str):
+    import http.client
+    from urllib.parse import urlparse
+    from conftest import REG_TOKEN, agent_card
+    node_id = f"big-{uuid.uuid4().hex[:6]}"
+    card = agent_card(node_id, "http://nowhere.invalid:9")
+    card["description"] = "word " * 1_000_000                          # ~5 MB
+    status, _ = stack.register_node(node_id, card=card)                # with Content-Length
+    assert status == 413
+
+    body = json.dumps({"nodeId": node_id, "hostUrl": "http://nowhere.invalid:9", "agentCard": card}).encode()
+    u = urlparse(ROUTER)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+    conn.putrequest("POST", "/nodes/register")
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("X-Registration-Token", REG_TOKEN)
+    conn.putheader("Transfer-Encoding", "chunked")                     # without Content-Length
+    conn.endheaders()
+    try:
+        for i in range(0, len(body), 65536):
+            chunk = body[i:i + 65536]
+            conn.send(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+        conn.send(b"0\r\n\r\n")
+    except (BrokenPipeError, ConnectionResetError):
+        pass                                                           # the router may hang up early
+    assert conn.getresponse().status in (400, 413)
+    assert node_id not in {n["nodeId"] for n in stack.tool(admin, "admin_list_nodes").data}   # nothing registered

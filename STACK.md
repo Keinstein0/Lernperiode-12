@@ -52,6 +52,7 @@ variables (`Registry__AllowLoopbackHosts=true`).
 |---|---|---|
 | `Registry:AllowLoopbackHosts` | `false` | Node `hostUrl`s may not point at loopback (`127.0.0.0/8`, `::1`, `localhost`). Turn on for local development without Docker |
 | `Registry:AllowedHostSchemes` | `http,https` | Allowed `hostUrl` schemes |
+| `Registry:MaxRegistrationBytes` | `262144` (256 KiB) | Largest registration (agent card and all); bigger ones get `413` |
 | `A2A:TimeoutSeconds` | `60` | How long the router waits for a node's answer |
 | `A2A:MaxResponseBytes` | `4194304` (4 MiB) | Largest node answer the router accepts; bigger ones fail the call |
 
@@ -77,11 +78,11 @@ the latest heartbeat answer (the mock node and the wrapper do).
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 86 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 87 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
-| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 36 passed, 6 xfailed |
+| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 37 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch
 contract problems between the two. The interaction tests can, and
