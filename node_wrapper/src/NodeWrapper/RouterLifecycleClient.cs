@@ -664,6 +664,15 @@ public sealed class RouterLifecycleClient
 
 public sealed class RouterLifecycleHostedService : BackgroundService
 {
+    /// <summary>Worth retrying: no answer at all, a 5xx/408/429, or an upstream that isn't ready yet.</summary>
+    internal static bool IsTransient(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: null } => true,
+        HttpRequestException { StatusCode: { } code } => (int)code >= 500 || code is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests,
+        TimeoutException or TaskCanceledException or IOException => true,
+        _ => false
+    };
+
     private readonly RouterLifecycleClient _lifecycle;
     private readonly WrapperConfig _config;
     private readonly ILogger<RouterLifecycleHostedService> _logger;
@@ -684,16 +693,34 @@ public sealed class RouterLifecycleHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        try
+        // The router (or the upstream agent) may not be up yet: retry with backoff. Only a
+        // configuration problem the router answers with (wrong registration token, refused
+        // hostUrl, node id taken) stops the wrapper.
+        var delay = _config.StartRetryDelay;
+        while (true)
         {
-            await _lifecycle.InitializeAsync(stoppingToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-        {
-            _logger.LogCritical(ex, "Could not register with the router; stopping.");
-            Environment.ExitCode = 1;
-            _lifetime.StopApplication();
-            return;
+            try
+            {
+                await _lifecycle.InitializeAsync(stoppingToken);
+                break;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                _logger.LogWarning("Start failed ({Reason}); retrying in {Delay:0.#} s.", ex.Message, delay.TotalSeconds);
+                await Task.Delay(delay, stoppingToken);
+                delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "Could not register with the router; stopping.");
+                Environment.ExitCode = 1;
+                _lifetime.StopApplication();
+                return;
+            }
         }
 
         using var timer = new PeriodicTimer(_config.HeartbeatInterval);

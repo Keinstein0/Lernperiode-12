@@ -41,4 +41,9 @@ docker build -t unisk-wrapper:latest ./node_wrapper
 | `REWRITE_AGENT_CARD_URL` | No | `true` | Rewrite AgentCard `url` to `NODE_PUBLIC_URL` |
 | `STATE_FILE` | No | `/tmp/unisk-wrapper/state.json` | Node id, router token and secret (mode 600). The default survives `docker restart`; mount a volume and point this at it to survive re-creating the container. `none` = keep nothing |
 
-Exit codes: the wrapped child's exit code if it failed, `1` if the wrapper could not register with the router, else `0`.
+If the router or the upstream agent isn't up yet (no answer, `5xx`, `408`/`429`, upstream card
+not ready), the wrapper retries with backoff (1 s doubling to 30 s) and `/healthz` answers `503` meanwhile.
+An answer that means misconfiguration (wrong registration token `401`, refused `hostUrl` `400`,
+node id taken without a secret `409`) stops it.
+
+Exit codes: the wrapped child's exit code if it failed, `1` if the router refused the registration, else `0`.

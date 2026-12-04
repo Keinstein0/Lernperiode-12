@@ -11,6 +11,8 @@ public sealed record WrapperConfig
     public string RouterIssuer { get; init; } = "uniskv2-router";
     public TimeSpan HeartbeatInterval { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan UpstreamReadyTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>First wait before retrying a failed start (doubles up to 30 s).</summary>
+    public TimeSpan StartRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
     public string[] WorkspaceModes { get; init; } = [];
     public string[] Capabilities { get; init; } = [];
     public string? UpstreamAuthHeader { get; init; }
