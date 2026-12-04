@@ -69,11 +69,11 @@ Morgen:
 
 Arbeitspakete bis 04.12.2026
 Rieder:
-- [ ] Alex+Neo: Integration Auth+Router
 - [ ] Vincent: Frontend Fertigstellen
+- [ ] Alex: Implementieren SQLite
 
 Morgen:
-- [ ] Alex: Implementieren SQLite
+- [ ] Alex+Neo: Integration Auth+Router
 - [ ] Alex: Bauen a2a agent wrapper
 - [ ] Neo: Auth node fertig
 - [ ] Neo: Integration Auth+Router mit automatisierten tests testen
