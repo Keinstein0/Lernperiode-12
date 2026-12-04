@@ -18,10 +18,13 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
 EXPOSE 8080
 
-RUN mkdir -p /data
+# The aspnet image's non-root user (uid 1654) owns /data, where the database and the
+# signing key live; the router itself runs as that user, not as root.
+RUN mkdir -p /data && chown app:app /data
 
 ENV ASPNETCORE_URLS=http://+:8080
 ENV Database__Path=/data/router.db
 
 COPY --from=build /app/publish .
+USER app
 ENTRYPOINT ["dotnet", "newrouter.dll"]

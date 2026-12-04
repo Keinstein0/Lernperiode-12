@@ -39,6 +39,15 @@ The router makes its own ES256 signing key on first start and keeps it in the
 
 After changing `.env`, run `down -v`, because the existing tokens and identities no longer match.
 
+**Upgrading a stack created before the router ran as non-root:** its `router-data` volume still
+holds root-owned files. Hand them to the router's user once (or start fresh with `down -v`):
+
+```powershell
+docker compose -f docker-compose.v2.yml stop router
+docker compose -f docker-compose.v2.yml run --rm --no-deps --user root --entrypoint chown router -R app:app /data
+docker compose -f docker-compose.v2.yml start router
+```
+
 **Calling the router yourself:** it has no login route yet, so get a token with
 `docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py`.
 More options are in [`integration_tests/README.md`](integration_tests/README.md).
