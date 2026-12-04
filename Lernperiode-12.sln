@@ -7,6 +7,16 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "newrouter", "newrouter\newr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "newrouter.Tests", "newrouter.Tests\newrouter.Tests.csproj", "{1A3435BA-5356-49C2-8E91-2549A07E3B07}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "node_wrapper", "node_wrapper", "{ACE8961B-0BC5-4406-8DD5-8AEBCAAB4A12}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B093834D-9605-4002-98BC-776F7005FC2D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NodeWrapper", "node_wrapper\src\NodeWrapper\NodeWrapper.csproj", "{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{5C4526C1-4609-4A1B-81E7-EDB1596415A9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NodeWrapper.Tests", "node_wrapper\tests\NodeWrapper.Tests\NodeWrapper.Tests.csproj", "{B9B09A83-190D-432C-91C3-6408A4E849F3}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -24,5 +34,19 @@ Global
 		{1A3435BA-5356-49C2-8E91-2549A07E3B07}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1A3435BA-5356-49C2-8E91-2549A07E3B07}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1A3435BA-5356-49C2-8E91-2549A07E3B07}.Release|Any CPU.Build.0 = Release|Any CPU
+		{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B9B09A83-190D-432C-91C3-6408A4E849F3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B9B09A83-190D-432C-91C3-6408A4E849F3}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B9B09A83-190D-432C-91C3-6408A4E849F3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B9B09A83-190D-432C-91C3-6408A4E849F3}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{B093834D-9605-4002-98BC-776F7005FC2D} = {ACE8961B-0BC5-4406-8DD5-8AEBCAAB4A12}
+		{466D1BAA-905E-4CE1-AF5C-AC9BCF25294F} = {B093834D-9605-4002-98BC-776F7005FC2D}
+		{5C4526C1-4609-4A1B-81E7-EDB1596415A9} = {ACE8961B-0BC5-4406-8DD5-8AEBCAAB4A12}
+		{B9B09A83-190D-432C-91C3-6408A4E849F3} = {5C4526C1-4609-4A1B-81E7-EDB1596415A9}
 	EndGlobalSection
 EndGlobal

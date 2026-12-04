@@ -40,6 +40,7 @@ internal sealed class TestDbHelper : IDisposable
         TryDelete(DbPath);
         TryDelete(DbPath + "-wal");
         TryDelete(DbPath + "-shm");
+        TryDelete(DbPath + ".signing.pem");
     }
 
     private static void TryDelete(string path)

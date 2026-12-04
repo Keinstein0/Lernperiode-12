@@ -8,6 +8,9 @@ public static class NodeLifecycleRoutes
 {
     public static IEndpointRouteBuilder MapNodeLifecycleEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/.well-known/jwks.json", (IRouterTokenService tokenService) =>
+            TypedResults.Content(tokenService.GetJwksJson(), "application/json"));
+
         var group = app.MapGroup("/nodes");
 
         group.MapPost("/register", RegisterAsync);
@@ -20,6 +23,7 @@ public static class NodeLifecycleRoutes
         HttpContext httpContext,
         [FromBody] RegisterNodeRequest request,
         IAuthService authService,
+        IRouterTokenService tokenService,
         INodeRegistryService registry,
         IEmbeddingService embeddingService,
         IConfiguration configuration,
@@ -41,7 +45,7 @@ public static class NodeLifecycleRoutes
         }
 
         var authNode = await authService.RegisterNodeAsync(request.NodeId, ct);
-        var (routerToken, expiresAt) = authService.IssueRouterNodeToken(authNode.NodeId);
+        var (routerToken, expiresAt) = tokenService.IssueNodeHeartbeatToken(authNode.NodeId);
         var embedding = embeddingService.ComputeAgentCardEmbedding(request.AgentCard);
 
         var node = new NodeModel
@@ -64,7 +68,7 @@ public static class NodeLifecycleRoutes
     private static IResult HeartbeatAsync(
         HttpContext httpContext,
         [FromBody] HeartbeatRequest request,
-        IAuthService authService,
+        IRouterTokenService tokenService,
         INodeRegistryService registry)
     {
         var authHeader = httpContext.Request.Headers.Authorization.ToString();
@@ -75,7 +79,7 @@ public static class NodeLifecycleRoutes
         }
 
         var token = authHeader["Bearer ".Length..].Trim();
-        if (!authService.ValidateRouterNodeToken(token, request.NodeId))
+        if (!tokenService.ValidateNodeHeartbeatToken(token, request.NodeId))
         {
             return TypedResults.Unauthorized();
         }
@@ -86,6 +90,7 @@ public static class NodeLifecycleRoutes
             return TypedResults.NotFound();
         }
 
-        return TypedResults.Ok(new HeartbeatResponse(true, updated.LastSeen));
+        var (renewedToken, renewedExpiresAt) = tokenService.IssueNodeHeartbeatToken(request.NodeId);
+        return TypedResults.Ok(new HeartbeatResponse(true, updated.LastSeen, renewedToken, renewedExpiresAt));
     }
 }

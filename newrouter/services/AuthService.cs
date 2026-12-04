@@ -11,15 +11,18 @@ public sealed class AuthService : IAuthService
     private readonly HttpClient _http;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IConfiguration _configuration;
+    private readonly IRouterTokenService _routerTokenService;
 
     public AuthService(
         HttpClient http,
         IHttpContextAccessor httpContextAccessor,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IRouterTokenService? routerTokenService = null)
     {
         _http = http;
         _httpContextAccessor = httpContextAccessor;
         _configuration = configuration;
+        _routerTokenService = routerTokenService ?? new RouterTokenService(configuration);
 
         var baseUrl = _configuration["AuthNode:BaseUrl"] ?? "http://localhost:5100";
         _http.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
@@ -138,40 +141,11 @@ public sealed class AuthService : IAuthService
         return true;
     }
 
-    public (string Token, DateTimeOffset ExpiresAt) IssueRouterNodeToken(string nodeId)
-    {
-        var lifetimeMinutes = _configuration.GetValue<int?>("RouterAuth:TokenLifetimeMinutes") ?? 60;
-        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(lifetimeMinutes);
-        var signingKey = _configuration["RouterAuth:SigningKey"] ?? "dev-router-signing-key-change-in-production-32chars!";
-        var payload = $"{nodeId}:{expiresAt.ToUnixTimeSeconds()}";
-        var signature = ComputeHmac(payload, signingKey);
-        var token = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{payload}:{signature}"));
-        return (token, expiresAt);
-    }
+    public (string Token, DateTimeOffset ExpiresAt) IssueRouterNodeToken(string nodeId) =>
+        _routerTokenService.IssueNodeHeartbeatToken(nodeId);
 
-    public bool ValidateRouterNodeToken(string token, string expectedNodeId)
-    {
-        try
-        {
-            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(token));
-            var parts = decoded.Split(':', 3);
-            if (parts.Length != 3) return false;
-
-            if (!string.Equals(parts[0], expectedNodeId, StringComparison.Ordinal)) return false;
-            if (!long.TryParse(parts[1], out var expUnix)) return false;
-            if (DateTimeOffset.FromUnixTimeSeconds(expUnix) < DateTimeOffset.UtcNow) return false;
-
-            var signingKey = _configuration["RouterAuth:SigningKey"] ?? "dev-router-signing-key-change-in-production-32chars!";
-            var expectedSig = ComputeHmac($"{parts[0]}:{parts[1]}", signingKey);
-            return CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(parts[2]),
-                Encoding.UTF8.GetBytes(expectedSig));
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public bool ValidateRouterNodeToken(string token, string expectedNodeId) =>
+        _routerTokenService.ValidateNodeHeartbeatToken(token, expectedNodeId);
 
     private HttpRequestMessage CreateCallerRequest(HttpMethod method, string relativeUrl)
     {
@@ -179,12 +153,5 @@ public sealed class AuthService : IAuthService
         var req = new HttpRequestMessage(method, relativeUrl);
         req.Headers.Add("X-Caller-Token", callerToken);
         return req;
-    }
-
-    private static string ComputeHmac(string payload, string key)
-    {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key));
-        var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
-        return Convert.ToHexString(hash);
     }
 }
