@@ -1,0 +1,38 @@
+# UniSKv2 Node Wrapper (`unisk-wrapper`)
+
+A tiny, zero-reflection **.NET Native AOT** adapter that turns any standard A2A server container into a UniSKv2 B2 node:
+
+1. Optionally launches and supervises the native A2A server (`--exec -- <cmd...>`) inside the same container — no Docker-in-Docker, no shell required.
+2. Polls the upstream server's `/.well-known/agent-card.json` (with fallback to `/.well-known/agent.json`) and auto-detects its JSON-RPC path (`/` or `/a2a`).
+3. Fetches `newrouter`'s public signing key (`GET /.well-known/jwks.json`) and registers via `POST /nodes/register`.
+4. Sends periodic heartbeats (`POST /nodes/heartbeat`) with automatic `Free`/`Busy` status tracking and sliding token renewal.
+5. Verifies inbound Router `ES256` invoke JWTs (`iss`, `sub == "router"`, `aud == <this-node>`, `scope == "a2a:invoke"`, `exp`), strips Router auth headers, injects optional upstream auth, and proxies A2A JSON-RPC + unbuffered SSE streams.
+
+## Quick wrap any A2A Docker image
+
+```bash
+# Build the wrapper image once
+docker build -t unisk-wrapper:latest ./node_wrapper
+
+# Wrap a third-party A2A image (e.g. mock-agent)
+./node_wrapper/unisk-wrap.sh ghcr.io/inference-gateway/mock-agent:latest unisk-mock-agent:latest --upstream-port 8080
+```
+
+## Environment Variables
+
+| Variable | Required | Default | Meaning |
+|---|---|---|---|
+| `ROUTER_URL` | Yes | — | Base URL of `newrouter` (e.g. `http://newrouter:8080`) |
+| `UPSTREAM_A2A_URL` | No | `http://127.0.0.1:8000` | Base URL of the native A2A server |
+| `NODE_PUBLIC_URL` | No | `http://127.0.0.1:<LISTEN_PORT>` | URL advertised as `hostUrl` to `newrouter` |
+| `LISTEN_PORT` | No | `9000` | Port `unisk-wrapper` listens on |
+| `NODE_ID` | No | router-assigned | Requested node ID |
+| `REGISTRATION_TOKEN` | No | — | Sent as `X-Registration-Token` on `POST /nodes/register` |
+| `ROUTER_ISSUER` | No | `uniskv2-router` | Expected `iss` claim in Router invoke JWTs |
+| `HEARTBEAT_INTERVAL_SECONDS` | No | `30` | Heartbeat cadence |
+| `UPSTREAM_READY_TIMEOUT_SECONDS` | No | `60` | Max wait for upstream AgentCard at startup |
+| `NODE_WORKSPACE_MODES` | No | — | Comma-separated workspace modes (`git,files`) |
+| `NODE_CAPABILITIES` | No | — | Comma-separated capabilities |
+| `UPSTREAM_AUTH_HEADER` | No | — | Optional `Header: value` injected toward upstream |
+| `UPSTREAM_RPC_PATH` | No | auto from AgentCard | Override upstream JSON-RPC path (e.g. `/a2a`) |
+| `REWRITE_AGENT_CARD_URL` | No | `true` | Rewrite AgentCard `url` to `NODE_PUBLIC_URL` |
