@@ -50,8 +50,15 @@ variables (`Registry__AllowLoopbackHosts=true`).
 
 | Setting | Default | What it does |
 |---|---|---|
+| `AuthNode:ServiceToken` | **required** | The router's key for the auth node (the auth node's `AUTH_ROUTER_KEY`). The router refuses to start without it |
 | `RouterAuth:RegistrationToken` | **required** | Nodes send it as `X-Registration-Token` to register (compared in constant time). The router refuses to start without it |
 | `RouterAuth:AllowOpenRegistration` | `false` | Run without a registration token, letting anyone register nodes. Only on purpose |
+
+`newrouter/appsettings.json` holds no secrets. The public development values
+(`dev-router-service-token`, `dev-registration-token`) live in `appsettings.Development.json`,
+which only loads with `ASPNETCORE_ENVIRONMENT=Development`; outside Development the router
+refuses to start with them. `newrouter/docker-compose.yml` reads both from `newrouter/.env`
+(gitignored): `AUTH_ROUTER_KEY` and `ROUTER_REGISTRATION_TOKEN`.
 | `Registry:AllowLoopbackHosts` | `false` | Node `hostUrl`s may not point at loopback (`127.0.0.0/8`, `::1`, `localhost`). Turn on for local development without Docker |
 | `Registry:AllowedHostSchemes` | `http,https` | Allowed `hostUrl` schemes |
 | `Registry:MaxRegistrationBytes` | `262144` (256 KiB) | Largest registration (agent card and all); bigger ones get `413` |
@@ -84,7 +91,7 @@ the latest heartbeat answer (the mock node and the wrapper do).
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 104 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 107 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
@@ -127,7 +134,5 @@ bug and security review.
 6. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
    also drops `newrouter/data/RouterDb.cs`. Ignoring `data/*.db*` instead of `data/` fixes it;
    then `docker/router.Dockerfile` can be deleted and compose can point at `./newrouter`.
-7. **Secrets are committed.** The dev service token and registration token sit in
-   `newrouter/appsettings.json` and `newrouter/docker-compose.yml`. This stack overrides both from `.env`.
-8. **Clients can't log in through the router.** There's no login route, so clients can only
+7. **Clients can't log in through the router.** There's no login route, so clients can only
    get tokens from the Auth node directly (see `get_token.py`).

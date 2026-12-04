@@ -28,7 +28,7 @@ builder.Services
     .WithHttpTransport()
     .WithToolsFromAssembly();
 
-RouterStartupChecks.Validate(builder.Configuration);
+RouterStartupChecks.Validate(builder.Configuration, builder.Environment.IsDevelopment());
 
 var app = builder.Build();
 

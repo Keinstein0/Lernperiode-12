@@ -11,11 +11,11 @@ services:
 
       # Auth Node connection
       AuthNode__BaseUrl: http://auth-node:5100
-      AuthNode__ServiceToken: dev-router-service-token
+      AuthNode__ServiceToken: ${AUTH_ROUTER_KEY:?set it in newrouter/.env (or use the root docker-compose.v2.yml)}
 
       # Router-issued asymmetric ES256 node tokens
       RouterAuth__PrivateKeyPath: /data/router-signing.pem
-      RouterAuth__RegistrationToken: dev-registration-token
+      RouterAuth__RegistrationToken: ${ROUTER_REGISTRATION_TOKEN:?set it in newrouter/.env (or use the root docker-compose.v2.yml)}
       RouterAuth__Issuer: uniskv2-router
       RouterAuth__TokenLifetimeMinutes: "60"
       RouterAuth__InvokeTokenLifetimeSeconds: "60"
