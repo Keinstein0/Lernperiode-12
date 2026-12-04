@@ -43,6 +43,21 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Every value ends up in a generated Dockerfile: refuse anything that could add instructions
+# (newlines) or break out of a value, before docker is touched.
+fail() { echo "Invalid $1: '$2' ($3)" >&2; exit 1; }
+image_re='^[A-Za-z0-9][A-Za-z0-9._/:@-]*$'
+[[ "$BASE_IMAGE" =~ $image_re ]]    || fail "base image" "$BASE_IMAGE" "letters, digits and ._/:@- only"
+[[ "$TARGET_TAG" =~ $image_re ]]    || fail "target tag" "$TARGET_TAG" "letters, digits and ._/:@- only"
+[[ "$WRAPPER_IMAGE" =~ $image_re ]] || fail "wrapper image" "$WRAPPER_IMAGE" "letters, digits and ._/:@- only"
+for port in "$UPSTREAM_PORT" "$LISTEN_PORT"; do
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( port >= 1 && port <= 65535 )) || fail "port" "$port" "1-65535"
+done
+[[ -z "$UPSTREAM_RPC_PATH" || "$UPSTREAM_RPC_PATH" =~ ^/[A-Za-z0-9._~/-]*$ ]] || fail "upstream rpc path" "$UPSTREAM_RPC_PATH" "a path like /a2a"
+csv_re='^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$'
+[[ -z "$WORKSPACE_MODES" || "$WORKSPACE_MODES" =~ $csv_re ]] || fail "workspace modes" "$WORKSPACE_MODES" "comma-separated words"
+[[ -z "$CAPABILITIES" || "$CAPABILITIES" =~ $csv_re ]]       || fail "capabilities" "$CAPABILITIES" "comma-separated words"
+
 if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
     echo "Pulling base image $BASE_IMAGE..."
     docker pull "$BASE_IMAGE"
@@ -83,16 +98,15 @@ trap 'rm -rf "$TMPDIR"' EXIT
     echo "COPY --from=${WRAPPER_IMAGE} /unisk-wrapper /unisk-wrapper"
     echo "LABEL org.unisk.type=\"a2a-node\" \\"
     echo "      org.unisk.wrapped-from=\"${BASE_IMAGE}\""
-    echo "ENV UPSTREAM_A2A_URL=http://127.0.0.1:${UPSTREAM_PORT} \\"
-    echo "    LISTEN_PORT=${LISTEN_PORT}"
+    echo "ENV UPSTREAM_A2A_URL=\"http://127.0.0.1:${UPSTREAM_PORT}\" LISTEN_PORT=\"${LISTEN_PORT}\""
     if [[ -n "$UPSTREAM_RPC_PATH" ]]; then
-        echo "ENV UPSTREAM_RPC_PATH=${UPSTREAM_RPC_PATH}"
+        echo "ENV UPSTREAM_RPC_PATH=\"${UPSTREAM_RPC_PATH}\""
     fi
     if [[ -n "$WORKSPACE_MODES" ]]; then
-        echo "ENV NODE_WORKSPACE_MODES=${WORKSPACE_MODES}"
+        echo "ENV NODE_WORKSPACE_MODES=\"${WORKSPACE_MODES}\""
     fi
     if [[ -n "$CAPABILITIES" ]]; then
-        echo "ENV NODE_CAPABILITIES=${CAPABILITIES}"
+        echo "ENV NODE_CAPABILITIES=\"${CAPABILITIES}\""
     fi
     echo "EXPOSE ${LISTEN_PORT}"
     echo "ENTRYPOINT ${COMBINED_ENTRYPOINT}"

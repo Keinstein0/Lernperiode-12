@@ -36,3 +36,9 @@ Standalone packaging tool that wraps any existing A2A server Docker image with t
 | `--upstream-rpc-path <path>` | auto from `agent-card.json` | Explicit upstream JSON-RPC path override (e.g. `/a2a`) |
 | `--workspace-modes <csv>` | — | Default `NODE_WORKSPACE_MODES` baked into the image |
 | `--capabilities <csv>` | — | Default `NODE_CAPABILITIES` baked into the image |
+
+## Safety
+
+Every option is validated before anything runs (ports numeric, the RPC path and lists from a safe
+character set, image names without whitespace), and values are written quoted, so an option can't
+add instructions to the generated Dockerfile. Its tests run without Docker: `bash node_builder/tests/wrap_script_test.sh`.
