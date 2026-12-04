@@ -108,6 +108,27 @@ def test_a_node_re_registers_with_its_secret(stack: Stack, admin: str):
     assert stack.register_node(node_id, secret=first["secret"])[0] == 401
 
 
+def test_registration_errors_have_proper_status_codes(stack: Stack, admin: str):
+    assert stack.register_node("admin")[0] == 409                  # an existing identity
+    assert stack.register_node("bad id!")[0] == 400
+    assert stack.register_node("a" * 70)[0] == 400
+    st, _ = http("POST", ROUTER + "/nodes/register", {"nodeId": None}, {"X-Registration-Token": __import__("conftest").REG_TOKEN})
+    assert st == 400
+
+
+def test_a_failed_registration_does_not_burn_the_node_id(stack: Stack, admin: str):
+    node_id = f"orph-{uuid.uuid4().hex[:6]}"
+    st, _ = http("POST", ROUTER + "/nodes/register", {"nodeId": node_id, "agentCard": {"name": node_id}},
+                 {"X-Registration-Token": __import__("conftest").REG_TOKEN})   # no hostUrl
+    assert st == 400
+    assert node_id not in {n["nodeId"] for n in stack.tool(admin, "admin_list_nodes").data}
+    status, body = stack.register_node(node_id)                     # the corrected retry works
+    try:
+        assert status == 200, body
+    finally:
+        stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
+
+
 def test_registration_refuses_dangerous_host_urls(stack: Stack):
     for url in ["http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8080/", "http://localhost/",
                 "file:///etc/passwd", "http://user:pw@mock-coder:9000/"]:

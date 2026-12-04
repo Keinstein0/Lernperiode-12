@@ -78,11 +78,11 @@ the latest heartbeat answer (the mock node and the wrapper do).
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 87 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 94 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
-| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 37 passed, 6 xfailed |
+| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 39 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch
 contract problems between the two. The interaction tests can, and

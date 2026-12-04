@@ -152,11 +152,11 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         var tokenService = customFactory.Services.GetRequiredService<IRouterTokenService>();
         var (existingToken, _) = tokenService.IssueNodeHeartbeatToken("b2-existing");
 
-        // Registration fails when Auth Node is down
+        // Registration fails when Auth Node is down: 503, so nodes know to retry
         client.DefaultRequestHeaders.Add("X-Registration-Token", "dev-registration-token");
         var regReq = new RegisterNodeRequest("b2-new", "http://b2-new:8080", null, null, new AgentCard { Name = "New", Description = "New" });
         var regResp = await client.PostAsJsonAsync("/nodes/register", regReq);
-        Assert.Equal(HttpStatusCode.InternalServerError, regResp.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, regResp.StatusCode);
 
         // Heartbeat for existing node still succeeds
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", existingToken);
@@ -416,5 +416,51 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         auth.Verify(a => a.RegisterNodeAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
 
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-big", "http://n:1"))).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("""{"nodeId":"bad id!","hostUrl":"http://n:1","agentCard":{"name":"x","description":"x"}}""")]
+    [InlineData("""{"nodeId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","hostUrl":"http://n:1","agentCard":{"name":"x","description":"x"}}""")]
+    [InlineData("""{"nodeId":"ok-id","agentCard":{"name":"x","description":"x"}}""")]          // no hostUrl
+    [InlineData("""{"nodeId":"ok-id","hostUrl":"http://n:1"}""")]                              // no agentCard
+    [InlineData("""{"nodeId":"ok-id","hostUrl":"http://n:1","agentCard":{"description":"x"}}""")] // card without name
+    public async Task InvalidRegistrations_Get400_AndCreateNoIdentity(string body)
+    {
+        var auth = AuthWithNode("ok-id", "sk");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+
+        using var content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        var resp = await client.PostAsync("/nodes/register", content);
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+        auth.Verify(a => a.RegisterNodeAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AFailedRegistration_DoesNotBurnTheNodeId()
+    {
+        var auth = AuthWithNode("b2-retry", "sk_retry");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+
+        using var bad = new StringContent("""{"nodeId":"b2-retry","agentCard":{"name":"x"}}""", System.Text.Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/nodes/register", bad)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-retry", "http://n:1"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task AuthNodeRefusingTheId_Gives400_Not500()
+    {
+        var auth = new Mock<IAuthService>();
+        auth.Setup(a => a.RegisterNodeAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("bad id", null, HttpStatusCode.BadRequest));
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-x", "http://n:1"))).StatusCode);
     }
 }

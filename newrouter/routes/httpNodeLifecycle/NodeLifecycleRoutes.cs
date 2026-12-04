@@ -72,9 +72,21 @@ public static class NodeLifecycleRoutes
             }
         }
 
-        if (NodeHostPolicy.Check(request.HostUrl, configuration) is { } hostProblem)
+        // Everything is checked before an identity is created at the auth node, so a bad request
+        // can't leave an orphaned identity behind (which used to burn the node id).
+        if (ValidateRegistration(request, configuration) is { } problem)
         {
-            return TypedResults.BadRequest(new { error = hostProblem });
+            return TypedResults.BadRequest(new { error = problem });
+        }
+
+        float[] embedding;
+        try
+        {
+            embedding = embeddingService.ComputeAgentCardEmbedding(request.AgentCard);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NullReferenceException)
+        {
+            return TypedResults.BadRequest(new { error = "agentCard could not be read." });
         }
 
         // Re-registration: a node that knows its secret may register again under its id, e.g. after
@@ -83,7 +95,17 @@ public static class NodeLifecycleRoutes
         string? newSecret = null;
         if (!string.IsNullOrWhiteSpace(request.NodeId) && !string.IsNullOrWhiteSpace(request.Secret))
         {
-            if (!await SecretIsValidAsync(authService, request.NodeId, request.Secret, ct))
+            bool secretValid;
+            try
+            {
+                secretValid = await SecretIsValidAsync(authService, request.NodeId, request.Secret, ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is null or >= HttpStatusCode.InternalServerError)
+            {
+                return AuthNodeUnavailable();
+            }
+
+            if (!secretValid)
             {
                 return TypedResults.Unauthorized();
             }
@@ -112,13 +134,20 @@ public static class NodeLifecycleRoutes
                     error = $"Node id '{request.NodeId}' is taken. Send its secret to register again."
                 });
             }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+            {
+                return TypedResults.BadRequest(new { error = "The auth node refused this node id." });
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is null or >= HttpStatusCode.InternalServerError)
+            {
+                return AuthNodeUnavailable();
+            }
 
             nodeId = authNode.NodeId;
             newSecret = authNode.OneTimeSecret;
         }
 
         var (routerToken, expiresAt, tokenJti) = tokenService.IssueNodeHeartbeatTokenWithId(nodeId);
-        var embedding = embeddingService.ComputeAgentCardEmbedding(request.AgentCard);
 
         var node = new NodeModel
         {
@@ -137,6 +166,24 @@ public static class NodeLifecycleRoutes
 
         return TypedResults.Ok(new RegisterNodeResponse(nodeId, routerToken, expiresAt, newSecret));
     }
+
+    // Same rule as the auth node (auth_node/src/AuthNode/Security.cs), checked here first.
+    private static readonly System.Text.RegularExpressions.Regex NodeIdPattern =
+        new("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    internal static string? ValidateRegistration(RegisterNodeRequest? request, IConfiguration configuration)
+    {
+        if (request is null) return "A JSON body is required.";
+        if (request.NodeId is not null && !NodeIdPattern.IsMatch(request.NodeId))
+            return "nodeId must be 1-64 characters: letters, digits, '.', '_' or '-', starting with a letter or digit.";
+        if (NodeHostPolicy.Check(request.HostUrl, configuration) is { } hostProblem) return hostProblem;
+        if (request.AgentCard is null) return "agentCard is required.";
+        if (string.IsNullOrWhiteSpace(request.AgentCard.Name)) return "agentCard.name is required.";
+        return null;
+    }
+
+    private static IResult AuthNodeUnavailable() =>
+        TypedResults.Json(new { error = "The auth node is not reachable; try again later." }, statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static async Task<bool> SecretIsValidAsync(IAuthService authService, string nodeId, string secret, CancellationToken ct)
     {
