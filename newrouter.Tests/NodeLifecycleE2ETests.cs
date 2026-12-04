@@ -134,4 +134,64 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
         var wrongResp = await client.PostAsJsonAsync("/nodes/register", regReq);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongResp.StatusCode);
     }
+
+    [Fact]
+    public async Task RegisteredNodePersistsAcrossRouterRestart()
+    {
+        var mockAuth = new Mock<IAuthService>();
+        mockAuth.Setup(a => a.RegisterNodeAsync("b2-restart", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RegisterAuthNodeResponse("b2-restart", "secret"));
+        mockAuth.Setup(a => a.IssueRouterNodeToken("b2-restart"))
+            .Returns(("restart-router-token", DateTimeOffset.UtcNow.AddHours(1)));
+        mockAuth.Setup(a => a.ValidateRouterNodeToken("restart-router-token", "b2-restart"))
+            .Returns(true);
+
+        using var testDb = new TestDbHelper();
+        var regReq = new RegisterNodeRequest(
+            "b2-restart",
+            "http://b2-restart:8080",
+            ["git"],
+            ["files"],
+            new AgentCard { Name = "B2 Restart", Description = "Persists across restarts" });
+
+        // First router instance registers the node
+        using (var factory1 = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Database:Path", testDb.DbPath);
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IAuthService>();
+                services.AddSingleton(mockAuth.Object);
+            });
+        }))
+        using (var client1 = factory1.CreateClient())
+        {
+            client1.DefaultRequestHeaders.Add("X-Registration-Token", "dev-registration-token");
+            var regResp = await client1.PostAsJsonAsync("/nodes/register", regReq);
+            Assert.Equal(HttpStatusCode.OK, regResp.StatusCode);
+        }
+
+        // Second router instance boots against the same SQLite DB file
+        using (var factory2 = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Database:Path", testDb.DbPath);
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IAuthService>();
+                services.AddSingleton(mockAuth.Object);
+            });
+        }))
+        using (var client2 = factory2.CreateClient())
+        {
+            // Heartbeat succeeds without re-registering
+            client2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "restart-router-token");
+            var hbResp = await client2.PostAsJsonAsync("/nodes/heartbeat", new HeartbeatRequest("b2-restart", NodeStatus.Busy));
+            Assert.Equal(HttpStatusCode.OK, hbResp.StatusCode);
+
+            // Re-registering the same node ID still returns 409 Conflict
+            client2.DefaultRequestHeaders.Add("X-Registration-Token", "dev-registration-token");
+            var dupResp = await client2.PostAsJsonAsync("/nodes/register", regReq);
+            Assert.Equal(HttpStatusCode.Conflict, dupResp.StatusCode);
+        }
+    }
 }
