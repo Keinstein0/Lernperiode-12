@@ -1,0 +1,102 @@
+# UniSKv2 stack: router + auth node + mock A2A nodes
+
+```
+ client (MCP)                    ┌───────────── compose network ─────────────────┐
+ Postman / frontend ──────────►  │  router :8080 ──► auth-node :8080             │
+ 127.0.0.1:8080/mcp              │    │  (Bearer router key, camelCase JSON)    │
+                                 │    ├──► mock-coder  :9000   A2A JSON-RPC     │
+                                 │    └──► mock-writer :9000   (ES256 JWT)      │
+                                 │  tests (profile "test")                       │
+                                 └───────────────────────────────────────────────┘
+```
+
+| Service | Code | What it is |
+|---|---|---|
+| `router` | [`newrouter/`](newrouter) | The MCP server for clients and the A2A proxy to nodes. Unchanged; built via [`docker/router.Dockerfile`](docker/router.Dockerfile) (see the known issues below) |
+| `auth-node` | [`auth_node/`](auth_node) | Identities, tokens and permissions. Speaks the router's contract |
+| `auth-bootstrap` | same image | One-shot step that creates the first admin and puts its secret in the `admin-secret` volume |
+| `mock-coder`, `mock-writer` | [`mock-a2a-node/`](mock-a2a-node) | Simulated worker nodes with different agent cards. A test double for the router; real agents go behind [`node_wrapper/`](node_wrapper) |
+| `tests` | [`integration_tests/`](integration_tests) | Interaction tests; only runs when asked for |
+
+Only the router is published, on `127.0.0.1:8080`.
+
+## Run it
+
+```powershell
+python scripts/make_env.py                                   # once: writes .env with random secrets
+docker compose -f docker-compose.v2.yml up --build -d
+docker compose -f docker-compose.v2.yml --profile test run --rm tests
+```
+
+To stop everything: `docker compose -f docker-compose.v2.yml down`. Add `-v` to also wipe all data.
+
+`.env` holds two secrets and is gitignored:
+- `AUTH_ROUTER_KEY`: router → auth node
+- `ROUTER_REGISTRATION_TOKEN`: lets nodes register
+
+The router makes its own ES256 signing key on first start and keeps it in the
+`router-data` volume. Nodes check its tokens against `/.well-known/jwks.json`.
+
+After changing `.env`, run `down -v`, because the existing tokens and identities no longer match.
+
+**Calling the router yourself:** it has no login route yet, so get a token with
+`docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py`.
+More options are in [`integration_tests/README.md`](integration_tests/README.md).
+
+## Tests
+
+| What | Where | Command | Result today |
+|---|---|---|---|
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 43 passed |
+| Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
+| Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
+| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
+| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 27 passed, 8 xfailed |
+
+The router's own tests replace the Auth node with mocks, so they can't catch
+contract problems between the two. The interaction tests can, and
+`RouterContractTests` in the Auth node's suite checks the same contract from
+the Auth node's side.
+
+## What changed in the auth node
+
+It now accepts what the router sends:
+- **The router's key** comes as `Authorization: Bearer`.
+- **The caller's token** comes as `callerToken` in the body (check/filter), or as `X-Caller-Token` (admin routes).
+- **JSON** is camelCase, with the router's field names.
+
+An invalid caller token on check/filter now answers "not allowed" (`200`) instead of `401`.
+
+`bootstrap-admin` gained `--if-missing` and `--secret-file`, and there's an `AuthNode healthcheck`
+command for Docker. Details are in [`auth_node/README.md`](auth_node/README.md).
+
+## Known router issues
+
+All of these were found while building this stack. The router wasn't changed;
+issues 1–8 each have a strict `xfail` test in
+[`integration_tests/test_known_router_issues.py`](integration_tests/test_known_router_issues.py).
+
+1. **Streaming tools crash.** `send_task_stream` and `subscribe_task` return
+   `IAsyncEnumerable<string>`, which the MCP SDK can't serialize (`NotSupportedException`).
+2. **Old A2A method names.** `A2AProxyService` sends A2A v0.3 names (`message/send`, `tasks/get`, …).
+   A2A v1.0 renamed them (`SendMessage`, `GetTask`, …).
+3. **Extended agent cards never parse.** `GetExtendedAgentCardAsync` uses `Deserialize<AgentCard>()`
+   with default (case-sensitive) JSON options, so any camelCase card fails.
+4. **Nodes can't log in.** Registration drops the Auth node's one-time secret, so a node
+   registered through the router can never get a token of its own.
+5. **Text heartbeat statuses are rejected.** `"free"` / `"busy"` get `400`; only `0` / `1`
+   work (there's no `JsonStringEnumConverter`).
+6. **All tool errors look the same.** Every error reaches the client as "An error occurred
+   invoking '…'", because plain exceptions are hidden by the MCP SDK.
+7. **Tasks aren't private.** `get_task` / `cancel_task` don't check who created a task
+   (`caller_node_id` is never written).
+8. **No way back after an outage.** Heartbeats renew a node's token now, but a node whose
+   token expired while it was offline can't re-register (`409`). The compose file uses a
+   24 h token lifetime, and the mock nodes save their latest token, to work around it.
+9. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
+   also drops `newrouter/data/RouterDb.cs`. Ignoring `data/*.db*` instead of `data/` fixes it;
+   then `docker/router.Dockerfile` can be deleted and compose can point at `./newrouter`.
+10. **Secrets are committed.** The dev service token and registration token sit in
+    `newrouter/appsettings.json` and `newrouter/docker-compose.yml`. This stack overrides both from `.env`.
+11. **Clients can't log in through the router.** There's no login route, so clients can only
+    get tokens from the Auth node directly (see `get_token.py`).
