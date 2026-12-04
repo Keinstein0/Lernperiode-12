@@ -64,7 +64,8 @@ public class McpServerTests
         var registry = new Mock<INodeRegistryService>();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
 
-        var routing = new TaskRoutingService();
+        using var testDb = new TestDbHelper();
+        var routing = new TaskRoutingService(testDb.Db);
         var proxy = new Mock<IA2AProxyService>();
         var sendResponse = System.Text.Json.JsonSerializer.SerializeToElement(new { id = "task-99", status = "SUBMITTED" });
         proxy.Setup(p => p.SendMessageAsync("b2-1", "http://b2-1:8080", It.IsAny<System.Text.Json.JsonElement>(), It.IsAny<CancellationToken>()))
@@ -83,7 +84,8 @@ public class McpServerTests
     {
         var auth = new Mock<IAuthService>();
         var registry = new Mock<INodeRegistryService>();
-        var routing = new TaskRoutingService();
+        using var testDb = new TestDbHelper();
+        var routing = new TaskRoutingService(testDb.Db);
         var proxy = new Mock<IA2AProxyService>();
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() =>
@@ -130,7 +132,8 @@ public class McpServerTests
         var registry = new Mock<INodeRegistryService>();
         registry.Setup(r => r.GetNode("b2-1")).Returns(MakeNode("b2-1"));
 
-        var routing = new TaskRoutingService();
+        using var testDb = new TestDbHelper();
+        var routing = new TaskRoutingService(testDb.Db);
         var proxy = new Mock<IA2AProxyService>();
         proxy.Setup(p => p.SendStreamingMessageAsync("b2-1", "http://b2-1:8080", It.IsAny<System.Text.Json.JsonElement>(), It.IsAny<CancellationToken>()))
             .Returns(GetFakeSseLinesAsync());

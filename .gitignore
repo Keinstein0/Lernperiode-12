@@ -7,11 +7,13 @@ __pycache__
 # node runtime data (state, reports, checkouts)
 nodes/**/data/
 nodes/**/work/
-newrouter/bin/Debug
-newrouter/obj
-newrouter/obj/Debug/net8.0
-newrouter/obj/Debug/net8.0/newrouter.AssemblyInfo.cs
-newrouter/obj/Debug/net8.0/newrouter.AssemblyInfoInputs.cache
-newrouter.Tests/bin/Debug
-newrouter.Tests/obj
-newrouter.Tests/bin/Debug/net8.0
+newrouter/bin/
+newrouter/obj/
+newrouter.Tests/bin/
+newrouter.Tests/obj/
+
+# SQLite database files
+*.db
+*.db-wal
+*.db-shm
+newrouter/data/
