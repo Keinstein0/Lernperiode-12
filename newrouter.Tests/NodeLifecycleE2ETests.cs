@@ -463,4 +463,25 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
 
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-x", "http://n:1"))).StatusCode);
     }
+
+    [Theory]
+    [InlineData(99)]
+    [InlineData(-5)]
+    [InlineData(3)]
+    public async Task Heartbeat_WithAStatusOutsideTheEnum_Is400_AndChangesNothing(int status)
+    {
+        var auth = AuthWithNode("b2-st", "sk");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+        var token = (await (await client.PostAsJsonAsync("/nodes/register", Reg("b2-st", "http://n:1"))).Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Token;
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/nodes/heartbeat")
+        {
+            Content = new StringContent($"{{\"nodeId\":\"b2-st\",\"status\":{status}}}", System.Text.Encoding.UTF8, "application/json")
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(req)).StatusCode);
+        Assert.Equal(NodeStatus.Free, factory.Services.GetRequiredService<INodeRegistryService>().GetNode("b2-st")!.Status);
+    }
 }

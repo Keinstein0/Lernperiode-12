@@ -48,6 +48,8 @@ def test_heartbeat_with_the_routers_token_and_spoofing(stack: Stack, admin: str)
         assert stack.heartbeat(node_id, "bm9wZQ==", 0)[0] == 401          # garbage token
         h, p, sig = reg["token"].split(".")
         assert stack.heartbeat(node_id, f"{h}.{p}.{sig[::-1]}", 0)[0] == 401   # broken signature
+        assert stack.heartbeat(node_id, reg["token"], 99)[0] == 400              # not a status (R8)
+        assert stack.heartbeat(node_id, reg["token"], -5)[0] == 400
     finally:
         stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
 

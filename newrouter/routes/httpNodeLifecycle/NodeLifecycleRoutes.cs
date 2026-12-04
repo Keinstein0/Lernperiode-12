@@ -211,6 +211,16 @@ public static class NodeLifecycleRoutes
             return TypedResults.Unauthorized();
         }
 
+        if (string.IsNullOrWhiteSpace(request.NodeId))
+        {
+            return TypedResults.BadRequest(new { error = "nodeId is required." });
+        }
+
+        if (request.Status is { } status && !Enum.IsDefined(status))
+        {
+            return TypedResults.BadRequest(new { error = $"Unknown status {(int)status}; use 0 (Free), 1 (Busy) or 2 (Offline)." });
+        }
+
         var token = authHeader["Bearer ".Length..].Trim();
         if (!tokenService.ValidateNodeHeartbeatToken(token, request.NodeId, out var presentedJti))
         {
