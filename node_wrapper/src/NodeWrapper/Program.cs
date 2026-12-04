@@ -2,15 +2,16 @@ using NodeWrapper;
 
 var config = WrapperConfig.Parse(args);
 var app = WrapperHostFactory.CreateApp(config);
+// Resolve before RunAsync: the host disposes its services when it stops.
+var supervisor = app.Services.GetRequiredService<ChildProcessSupervisor>();
 await app.RunAsync();
 
-var supervisor = app.Services.GetRequiredService<ChildProcessSupervisor>();
 if (supervisor.ChildExitCode is { } code && code != 0)
 {
     return code;
 }
 
-return 0;
+return Environment.ExitCode;   // 1 when the router lifecycle failed (RouterLifecycleHostedService)
 
 public static class WrapperHostFactory
 {

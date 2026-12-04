@@ -6,6 +6,9 @@ A tiny, zero-reflection **.NET Native AOT** adapter that turns any standard A2A 
 2. Polls the upstream server's `/.well-known/agent-card.json` (with fallback to `/.well-known/agent.json`) and auto-detects its JSON-RPC path (`/` or `/a2a`).
 3. Fetches `newrouter`'s public signing key (`GET /.well-known/jwks.json`) and registers via `POST /nodes/register`.
 4. Sends periodic heartbeats (`POST /nodes/heartbeat`) with automatic `Free`/`Busy` status tracking and sliding token renewal.
+   Node id, router token and the node's secret (handed out at the first registration) are kept in `STATE_FILE`, so a
+   restarted wrapper resumes with its saved token, and re-registers with its secret if the router no longer accepts
+   the token (e.g. after a router key change). If the secret is rejected (the node was deleted), it registers anew.
 5. Verifies inbound Router `ES256` invoke JWTs (`iss`, `sub == "router"`, `aud == <this-node>`, `scope == "a2a:invoke"`, `exp`), strips Router auth headers, injects optional upstream auth, and proxies A2A JSON-RPC + unbuffered SSE streams.
 
 ## Quick wrap any A2A Docker image
@@ -36,3 +39,6 @@ docker build -t unisk-wrapper:latest ./node_wrapper
 | `UPSTREAM_AUTH_HEADER` | No | — | Optional `Header: value` injected toward upstream |
 | `UPSTREAM_RPC_PATH` | No | auto from AgentCard | Override upstream JSON-RPC path (e.g. `/a2a`) |
 | `REWRITE_AGENT_CARD_URL` | No | `true` | Rewrite AgentCard `url` to `NODE_PUBLIC_URL` |
+| `STATE_FILE` | No | `/tmp/unisk-wrapper/state.json` | Node id, router token and secret (mode 600). The default survives `docker restart`; mount a volume and point this at it to survive re-creating the container. `none` = keep nothing |
+
+Exit codes: the wrapped child's exit code if it failed, `1` if the wrapper could not register with the router, else `0`.

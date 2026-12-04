@@ -33,6 +33,7 @@ public sealed class RouterLifecycleClient
     private DateTimeOffset? _tokenExpiresAt;
     private string _upstreamRpcPath = "/";
     private string? _agentCardJson;
+    private string? _secret;
     private int _inFlightRequests;
 
     public RouterLifecycleClient(
@@ -151,14 +152,49 @@ public sealed class RouterLifecycleClient
         }
     }
 
+    /// <summary>
+    /// Registers with the router. A node that knows its secret (saved from its first registration)
+    /// re-registers under its id instead; if the secret is rejected (the node was deleted), it
+    /// registers as a new node.
+    /// </summary>
     public async Task<RegisterNodeResponse> RegisterAsync(JsonElement agentCard, CancellationToken ct = default)
     {
+        string? nodeId, secret;
+        lock (_stateLock)
+        {
+            nodeId = _nodeId ?? _config.NodeId;
+            secret = _secret;
+        }
+
+        if (nodeId is not null && secret is not null)
+        {
+            try
+            {
+                return await SendRegistrationAsync(agentCard, nodeId, secret, ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _logger.LogWarning("Router rejected the saved secret for node '{NodeId}' (deleted?); registering as a new node.", nodeId);
+                lock (_stateLock)
+                {
+                    _secret = null;
+                    _nodeId = null;
+                }
+            }
+        }
+
+        return await SendRegistrationAsync(agentCard, _config.NodeId, null, ct);
+    }
+
+    private async Task<RegisterNodeResponse> SendRegistrationAsync(JsonElement agentCard, string? nodeId, string? secret, CancellationToken ct)
+    {
         var payload = new RegisterNodeRequest(
-            _config.NodeId,
+            nodeId,
             _config.NodePublicUrl,
             _config.Capabilities,
             _config.WorkspaceModes,
-            agentCard);
+            agentCard,
+            secret);
 
         var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload, WrapperJsonContext.Default.RegisterNodeRequest);
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_config.RouterUrl}/nodes/register")
@@ -191,11 +227,13 @@ public sealed class RouterLifecycleClient
             _nodeId = result.NodeId;
             _currentToken = result.Token;
             _tokenExpiresAt = result.ExpiresAt;
+            _secret = result.Secret ?? secret;
         }
 
+        SaveState();
         _logger.LogInformation(
-            "Registered node '{NodeId}' with router {RouterUrl} (token expires {ExpiresAt:O})",
-            result.NodeId, _config.RouterUrl, result.ExpiresAt);
+            "{Action} node '{NodeId}' with router {RouterUrl} (token expires {ExpiresAt:O})",
+            secret is null ? "Registered" : "Re-registered", result.NodeId, _config.RouterUrl, result.ExpiresAt);
 
         return result;
     }
@@ -257,6 +295,8 @@ public sealed class RouterLifecycleClient
                     _currentToken = hb.Token;
                     _tokenExpiresAt = hb.ExpiresAt;
                 }
+
+                SaveState();
             }
 
             return HeartbeatOutcome.Ok;
@@ -276,7 +316,86 @@ public sealed class RouterLifecycleClient
     {
         var card = await ProbeUpstreamAgentCardAsync(ct);
         await _jwksVerifier.RefreshAsync(ct);
+
+        // After a restart: carry on with the saved token if the router still accepts it.
+        if (LoadState() && CurrentToken is not null)
+        {
+            var outcome = await SendHeartbeatOnceAsync(ct);
+            if (outcome is HeartbeatOutcome.Ok or HeartbeatOutcome.TransientError)
+            {
+                _logger.LogInformation("Resumed node '{NodeId}' with the saved router token.", NodeId);
+                return;
+            }
+
+            lock (_stateLock) _currentToken = null;   // 401/404: re-register (with the secret)
+        }
+
         await RegisterAsync(card, ct);
+    }
+
+    /// <summary>Restores node id, token and secret from STATE_FILE when they belong to this router and node.</summary>
+    internal bool LoadState()
+    {
+        if (_config.StateFile is null || !File.Exists(_config.StateFile)) return false;
+        try
+        {
+            var state = JsonSerializer.Deserialize(File.ReadAllBytes(_config.StateFile), WrapperJsonContext.Default.WrapperState);
+            if (state is null ||
+                !string.Equals(state.RouterUrl, _config.RouterUrl, StringComparison.Ordinal) ||
+                !string.Equals(state.NodeId, _config.NodeId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            lock (_stateLock)
+            {
+                _nodeId = state.NodeId;
+                _currentToken = state.Token;
+                _tokenExpiresAt = state.ExpiresAt;
+                _secret = state.Secret;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Ignoring unreadable state file {StateFile}.", _config.StateFile);
+            return false;
+        }
+    }
+
+    private void SaveState()
+    {
+        if (_config.StateFile is null) return;
+        WrapperState state;
+        lock (_stateLock)
+        {
+            if (_nodeId is null) return;
+            state = new WrapperState(_config.RouterUrl, _nodeId, _currentToken, _tokenExpiresAt, _secret);
+        }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(_config.StateFile));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = _config.StateFile + ".tmp";
+            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;   // holds the secret
+            }
+
+            using (var fs = new FileStream(tmp, options))
+            {
+                JsonSerializer.Serialize(fs, state, WrapperJsonContext.Default.WrapperState);
+            }
+
+            File.Move(tmp, _config.StateFile, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not write state file {StateFile}; a restart will need a new registration.", _config.StateFile);
+        }
     }
 
     internal static string ResolveUpstreamRpcPath(JsonElement agentCard, string? explicitOverride)
@@ -549,19 +668,33 @@ public sealed class RouterLifecycleHostedService : BackgroundService
     private readonly WrapperConfig _config;
     private readonly ILogger<RouterLifecycleHostedService> _logger;
 
+    private readonly IHostApplicationLifetime _lifetime;
+
     public RouterLifecycleHostedService(
         RouterLifecycleClient lifecycle,
         WrapperConfig config,
-        ILogger<RouterLifecycleHostedService> logger)
+        ILogger<RouterLifecycleHostedService> logger,
+        IHostApplicationLifetime lifetime)
     {
         _lifecycle = lifecycle;
         _config = config;
         _logger = logger;
+        _lifetime = lifetime;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await _lifecycle.InitializeAsync(stoppingToken);
+        try
+        {
+            await _lifecycle.InitializeAsync(stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            _logger.LogCritical(ex, "Could not register with the router; stopping.");
+            Environment.ExitCode = 1;
+            _lifetime.StopApplication();
+            return;
+        }
 
         using var timer = new PeriodicTimer(_config.HeartbeatInterval);
         while (await timer.WaitForNextTickAsync(stoppingToken))

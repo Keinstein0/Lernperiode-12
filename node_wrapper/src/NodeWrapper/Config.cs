@@ -18,6 +18,9 @@ public sealed record WrapperConfig
     public bool RewriteAgentCardUrl { get; init; } = true;
     public string[] ExecCommand { get; init; } = [];
 
+    /// <summary>Where the node id, router token and secret are kept across restarts; null = nowhere.</summary>
+    public string? StateFile { get; init; }
+
     public static WrapperConfig Parse(string[] args, Func<string, string?>? getEnv = null)
     {
         getEnv ??= Environment.GetEnvironmentVariable;
@@ -36,6 +39,7 @@ public sealed record WrapperConfig
         string? upstreamAuthHeader = NullIfBlank(getEnv("UPSTREAM_AUTH_HEADER"));
         string? upstreamRpcPath = NullIfBlank(getEnv("UPSTREAM_RPC_PATH"));
         bool rewriteCardUrl = !string.Equals(getEnv("REWRITE_AGENT_CARD_URL"), "false", StringComparison.OrdinalIgnoreCase);
+        string? stateFile = NullIfBlank(getEnv("STATE_FILE")) ?? DefaultStateFile;
         string[] execCommand = [];
 
         for (var i = 0; i < args.Length; i++)
@@ -81,6 +85,7 @@ public sealed record WrapperConfig
                 case "--upstream-auth-header": upstreamAuthHeader = NullIfBlank(NextValue(arg)); break;
                 case "--upstream-rpc-path": upstreamRpcPath = NullIfBlank(NextValue(arg)); break;
                 case "--no-rewrite-card-url": rewriteCardUrl = false; break;
+                case "--state-file": stateFile = NullIfBlank(NextValue(arg)); break;
                 default:
                     throw new ArgumentException($"Unknown argument: {arg}");
             }
@@ -108,9 +113,13 @@ public sealed record WrapperConfig
             UpstreamAuthHeader = upstreamAuthHeader,
             UpstreamRpcPathOverride = upstreamRpcPath,
             RewriteAgentCardUrl = rewriteCardUrl,
-            ExecCommand = execCommand
+            ExecCommand = execCommand,
+            StateFile = string.Equals(stateFile, "none", StringComparison.OrdinalIgnoreCase) ? null : stateFile
         };
     }
+
+    /// <summary>Survives container restarts; mount a volume and set STATE_FILE to survive re-creation too.</summary>
+    public const string DefaultStateFile = "/tmp/unisk-wrapper/state.json";
 
     private static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
