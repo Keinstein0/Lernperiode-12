@@ -38,18 +38,6 @@ def test_router_speaks_a2a_v1_method_names(stack: Stack, admin: str):
     assert stack.mock_calls("mock-coder")[-1]["method"] == "SendMessage"
 
 
-@issue("NodeLifecycleRoutes.RegisterAsync drops the auth node's one-time secret, so a node "
-       "registered through the router can never log in (POST /auth/node/login)")
-def test_registration_hands_the_node_its_secret(stack: Stack, admin: str):
-    node_id = f"sec-{uuid.uuid4().hex[:8]}"
-    status, body = stack.register_node(node_id)
-    try:
-        assert status == 200
-        assert any("secret" in k.lower() for k in body), body
-    finally:
-        stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
-
-
 @issue("HeartbeatRequest.Status is an enum without JsonStringEnumConverter: the spec's "
        "'free'/'busy' strings get 400, only 0/1 work")
 def test_heartbeat_accepts_status_strings(stack: Stack, admin: str):

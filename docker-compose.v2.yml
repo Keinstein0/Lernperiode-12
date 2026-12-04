@@ -51,9 +51,8 @@ services:
       # ES256 key for router <-> node JWTs; generated on first start, kept in the volume.
       # Nodes fetch the public half from /.well-known/jwks.json.
       RouterAuth__PrivateKeyPath: /data/router-signing.pem
-      # Heartbeats renew node tokens, but a node that was offline longer than this
-      # can't come back (re-registration answers 409), so keep it generous.
-      RouterAuth__TokenLifetimeMinutes: "1440"
+      # Heartbeats renew node tokens; a node whose token expired re-registers with its secret.
+      RouterAuth__TokenLifetimeMinutes: "60"
       RouterAuth__InvokeTokenLifetimeSeconds: "60"
       Registry__HeartbeatTimeoutSeconds: "90"
       Database__Path: /data/router.db

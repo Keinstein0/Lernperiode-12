@@ -7,13 +7,19 @@ public sealed record RegisterNodeRequest(
     string HostUrl,
     IReadOnlyList<string>? Capabilities,
     IReadOnlyList<string>? WorkspaceModes,
-    AgentCard AgentCard
+    AgentCard AgentCard,
+    string? Secret = null
 );
 
+/// <param name="Secret">
+/// The node's auth-node secret, only on a node's first registration. The node keeps it to log in
+/// to the auth node and to re-register later (after a restart, a lost token or a router key change).
+/// </param>
 public sealed record RegisterNodeResponse(
     string NodeId,
     string Token,
-    DateTimeOffset ExpiresAt
+    DateTimeOffset ExpiresAt,
+    string? Secret = null
 );
 
 public sealed record HeartbeatRequest(

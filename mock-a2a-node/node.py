@@ -19,7 +19,9 @@ What it does, in the router's terms (newrouter/):
                        ES256 JWT verified against {ROUTER_URL}/.well-known/jwks.json
                        (aud = this node id, scope a2a:invoke, iss, exp).
   * keeps its token:   heartbeat answers carry a renewed token; it's saved to
-                       STATE_FILE so a restarted node can carry on.
+                       STATE_FILE with the node's secret (handed out at the first
+                       registration), so a restarted node can carry on, and a node
+                       whose token stopped working re-registers with the secret.
   * test hooks:        GET /health, GET /_mock/calls (what the router sent),
                        POST /_mock/reset
 
@@ -98,6 +100,7 @@ class State:
         self.tasks: dict[str, dict] = {}
         self.calls: list[dict] = []          # every JSON-RPC call, for tests
         self.router_token: str | None = None
+        self.secret: str | None = None             # from the first registration; proves who we are
         self.registered = threading.Event()
         self.heartbeats = 0
 
@@ -462,39 +465,48 @@ def post(path: str, body: dict, headers: dict) -> tuple[int, dict | str]:
         return e.code, e.read().decode()[:300]
 
 
-def load_saved_token() -> str | None:
-    """The router answers 409 to a known node id, so a restarted node must reuse
-    its last token (heartbeats renew it, so the latest one is saved)."""
+def load_state() -> None:
+    """Restore the router token and the node's secret saved by an earlier run."""
     try:
         saved = json.load(open(STATE_FILE))
         if saved.get("nodeId") == NODE_ID and saved.get("routerUrl") == ROUTER_URL:
-            return saved["token"]
-    except (OSError, ValueError, KeyError, TypeError):
+            STATE.router_token, STATE.secret = saved.get("token"), saved.get("secret")
+    except (OSError, ValueError, TypeError):
         pass
-    return None
 
 
-def save_token(token: str) -> None:
+def save_state() -> None:
     if STATE_FILE:
-        with open(STATE_FILE, "w") as f:
-            json.dump({"nodeId": NODE_ID, "routerUrl": ROUTER_URL, "token": token}, f)
+        fd = os.open(STATE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"nodeId": NODE_ID, "routerUrl": ROUTER_URL,
+                       "token": STATE.router_token, "secret": STATE.secret}, f)
 
 
 def register() -> bool:
-    status, body = post("/nodes/register", {
-        "nodeId": NODE_ID, "hostUrl": PUBLIC_URL, "capabilities": CAPABILITIES,
-        "workspaceModes": WORKSPACE_MODES, "agentCard": agent_card(),
-    }, {"X-Registration-Token": REGISTRATION_TOKEN})
+    """Register, or re-register with the saved secret (after a restart, a lost token or a
+    new router key). The secret is handed out once, at the first registration."""
+    body = {"nodeId": NODE_ID, "hostUrl": PUBLIC_URL, "capabilities": CAPABILITIES,
+            "workspaceModes": WORKSPACE_MODES, "agentCard": agent_card()}
+    if STATE.secret:
+        body["secret"] = STATE.secret
+    status, answer = post("/nodes/register", body, {"X-Registration-Token": REGISTRATION_TOKEN})
     if status == 200:
-        STATE.router_token = body["token"]
-        save_token(body["token"])
-        log(f"registered with {ROUTER_URL} as {body['nodeId']}")
+        STATE.router_token = answer["token"]
+        STATE.secret = answer.get("secret") or STATE.secret
+        save_state()
+        log(f"{'re-registered' if 'secret' in body else 'registered'} with {ROUTER_URL} as {answer['nodeId']}")
         return True
+    if status == 401 and STATE.secret:
+        log("the saved secret is no longer valid (node deleted?); registering as a new node")
+        STATE.secret = None
+        save_state()
+        return register()
     if status == 409:
-        log("router already knows this node id, and there is no valid saved token for it "
-            "(router limitation: no re-registration). Reset with `docker compose down -v`.")
+        log("router already knows this node id and there is no saved secret for it. "
+            "An admin can delete the node, or reset with `docker compose down -v`.")
     else:
-        log(f"registration failed: HTTP {status} {body}")
+        log(f"registration failed: HTTP {status} {answer}")
     return False
 
 
@@ -505,7 +517,7 @@ def heartbeat() -> int:
         STATE.heartbeats += 1
         if isinstance(body, dict) and body.get("token"):   # the router renews the token on every heartbeat
             STATE.router_token = body["token"]
-            save_token(body["token"])
+            save_state()
     else:
         log(f"heartbeat rejected: HTTP {status} {body}")
     return status
@@ -514,7 +526,7 @@ def heartbeat() -> int:
 def register_loop() -> None:
     """Get a router token (saved one, or register), then heartbeat forever.
     If the router stops accepting the token (401) or forgot the node (404), register again."""
-    STATE.router_token = load_saved_token()
+    load_state()
     if STATE.router_token:
         log("reusing saved router token")
     delay = 1.0

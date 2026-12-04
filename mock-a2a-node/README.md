@@ -10,8 +10,11 @@ What it does:
 - **Registers** with the router (`POST /nodes/register` with `X-Registration-Token`)
   and sends a **heartbeat** every 20 s (`POST /nodes/heartbeat`, status `0` free / `1` busy).
 - **Keeps its router token current.** Every heartbeat answer carries a renewed token, which the
-  node saves in `/data/registration.json`. The router answers `409` to a known node id, so a
-  restarted node has to carry on with the token it saved.
+  node saves in `/data/registration.json` (mode 600), together with the secret the router hands out
+  at the first registration. A restarted node carries on with the saved token. If the router
+  stops accepting it (`401`, e.g. a new router signing key) or forgot the node (`404`), the node
+  re-registers with its secret. If the secret is no longer valid (the node was deleted), it
+  registers as a new node.
 - **Serves A2A over JSON-RPC** at `POST /`, under both the router's current
   method names and the A2A v1.0 names:
 
@@ -49,7 +52,7 @@ What it does:
 | `PORT` | `9000` | Listen port |
 | `TASK_STEP_SECONDS` | `1` | Length of each simulated task step |
 | `HEARTBEAT_SECONDS` | `20` | Heartbeat interval |
-| `STATE_FILE` | `/data/registration.json` in Docker | Where the router token is kept |
+| `STATE_FILE` | `/data/registration.json` in Docker | Where the router token and the node's secret are kept |
 
 Unit tests (standard library, no router needed):
 

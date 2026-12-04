@@ -99,11 +99,13 @@ class Stack:
 
     # ── router: node lifecycle HTTP ──
     def register_node(self, node_id: str | None, host_url: str = "http://nowhere.invalid:9000",
-                      token: str | None = REG_TOKEN, card: dict | None = None):
+                      token: str | None = REG_TOKEN, card: dict | None = None, secret: str | None = None):
         headers = {"X-Registration-Token": token} if token is not None else {}
-        return http("POST", ROUTER + "/nodes/register", {
-            "nodeId": node_id, "hostUrl": host_url, "capabilities": ["test"], "workspaceModes": ["files"],
-            "agentCard": card or agent_card(node_id or "anonymous", host_url)}, headers)
+        body = {"nodeId": node_id, "hostUrl": host_url, "capabilities": ["test"], "workspaceModes": ["files"],
+                "agentCard": card or agent_card(node_id or "anonymous", host_url)}
+        if secret is not None:
+            body["secret"] = secret
+        return http("POST", ROUTER + "/nodes/register", body, headers)
 
     def heartbeat(self, node_id: str, token: str, status):
         return http("POST", ROUTER + "/nodes/heartbeat", {"nodeId": node_id, "status": status},

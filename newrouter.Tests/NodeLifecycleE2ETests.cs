@@ -241,4 +241,107 @@ public class NodeLifecycleE2ETests : IClassFixture<WebApplicationFactory<Program
             Assert.Equal(HttpStatusCode.Conflict, dupResp.StatusCode);
         }
     }
+
+    private (HttpClient Client, WebApplicationFactory<Program> Factory) RouterWith(Mock<IAuthService> auth, TestDbHelper db, string? signingKeyPath = null)
+    {
+        var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Database:Path", db.DbPath);
+            if (signingKeyPath is not null) builder.UseSetting("RouterAuth:PrivateKeyPath", signingKeyPath);
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IAuthService>();
+                services.AddSingleton(auth.Object);
+            });
+        });
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Registration-Token", "dev-registration-token");
+        return (client, factory);
+    }
+
+    private static Mock<IAuthService> AuthWithNode(string nodeId, string secret)
+    {
+        var auth = new Mock<IAuthService>();
+        var registered = false;
+        auth.Setup(a => a.RegisterNodeAsync(nodeId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                if (registered) throw new HttpRequestException("exists", null, HttpStatusCode.Conflict);
+                registered = true;
+                return new RegisterAuthNodeResponse(nodeId, secret);
+            });
+        auth.Setup(a => a.LoginNodeAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string id, string s, CancellationToken _) =>
+                registered && id == nodeId && s == secret
+                    ? new AuthLoginResponse("at_x", DateTimeOffset.UtcNow.AddMinutes(15))
+                    : throw new HttpRequestException("bad secret", null, HttpStatusCode.Unauthorized));
+        return auth;
+    }
+
+    private static RegisterNodeRequest Reg(string id, string host, string? secret = null) =>
+        new(id, host, null, null, new AgentCard { Name = id, Description = "re-registration test" }, secret);
+
+    [Fact]
+    public async Task Registration_HandsTheNodeItsSecret_OnlyTheFirstTime()
+    {
+        var auth = AuthWithNode("b2-sec", "sk_one");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+
+        var first = await (await client.PostAsJsonAsync("/nodes/register", Reg("b2-sec", "http://a:1"))).Content.ReadFromJsonAsync<RegisterNodeResponse>();
+        Assert.Equal("sk_one", first!.Secret);
+
+        var again = await client.PostAsJsonAsync("/nodes/register", Reg("b2-sec", "http://a:1", "sk_one"));
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Null((await again.Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Secret);
+    }
+
+    [Fact]
+    public async Task ReRegistration_WithTheSecret_UpdatesTheNodeAndIssuesAWorkingToken()
+    {
+        var auth = AuthWithNode("b2-re", "sk_re");
+        using var db = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db);
+        using var _ = factory;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-re", "http://old:1"))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-re", "http://new:1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-re", "http://new:1", "sk_wrong"))).StatusCode);
+
+        var ok = await client.PostAsJsonAsync("/nodes/register", Reg("b2-re", "http://new:1", "sk_re"));
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var body = await ok.Content.ReadFromJsonAsync<RegisterNodeResponse>();
+        Assert.Equal("http://new:1", factory.Services.GetRequiredService<INodeRegistryService>().GetNode("b2-re")!.HostUrl);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/heartbeat", new HeartbeatRequest("b2-re", NodeStatus.Free))).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReRegistration_RecoversAfterTheRouterLostItsKeyAndItsDatabase()
+    {
+        var auth = AuthWithNode("b2-lost", "sk_lost");
+        string oldToken;
+        using (var db1 = new TestDbHelper())
+        {
+            var (client1, factory1) = RouterWith(auth, db1);
+            using var _ = factory1;
+            oldToken = (await (await client1.PostAsJsonAsync("/nodes/register", Reg("b2-lost", "http://n:1"))).Content
+                .ReadFromJsonAsync<RegisterNodeResponse>())!.Token;
+        }
+
+        // A new router: new database, new signing key. The auth node still knows the node.
+        using var db2 = new TestDbHelper();
+        var (client, factory) = RouterWith(auth, db2, Path.Combine(Path.GetTempPath(), $"key-{Guid.NewGuid():N}.pem"));
+        using var __ = factory;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
+        Assert.NotEqual(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/heartbeat", new HeartbeatRequest("b2-lost", NodeStatus.Free))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/nodes/register", Reg("b2-lost", "http://n:1"))).StatusCode);
+
+        var back = await client.PostAsJsonAsync("/nodes/register", Reg("b2-lost", "http://n:1", "sk_lost"));
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await back.Content.ReadFromJsonAsync<RegisterNodeResponse>())!.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/nodes/heartbeat", new HeartbeatRequest("b2-lost", NodeStatus.Free))).StatusCode);
+    }
 }

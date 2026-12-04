@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using newrouter.models;
 using newrouter.services;
@@ -39,18 +40,52 @@ public static class NodeLifecycleRoutes
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(request.NodeId) && registry.GetNode(request.NodeId) is not null)
+        // Re-registration: a node that knows its secret may register again under its id, e.g. after
+        // a restart, an expired token, or a new router signing key. It gets a fresh token.
+        string nodeId;
+        string? newSecret = null;
+        if (!string.IsNullOrWhiteSpace(request.NodeId) && !string.IsNullOrWhiteSpace(request.Secret))
         {
-            return TypedResults.Conflict(new { error = $"Node '{request.NodeId}' is already registered." });
+            if (!await SecretIsValidAsync(authService, request.NodeId, request.Secret, ct))
+            {
+                return TypedResults.Unauthorized();
+            }
+
+            nodeId = request.NodeId;
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(request.NodeId) && registry.GetNode(request.NodeId) is not null)
+            {
+                return TypedResults.Conflict(new
+                {
+                    error = $"Node '{request.NodeId}' is already registered. Send its secret to register again."
+                });
+            }
+
+            RegisterAuthNodeResponse authNode;
+            try
+            {
+                authNode = await authService.RegisterNodeAsync(request.NodeId, ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                return TypedResults.Conflict(new
+                {
+                    error = $"Node id '{request.NodeId}' is taken. Send its secret to register again."
+                });
+            }
+
+            nodeId = authNode.NodeId;
+            newSecret = authNode.OneTimeSecret;
         }
 
-        var authNode = await authService.RegisterNodeAsync(request.NodeId, ct);
-        var (routerToken, expiresAt) = tokenService.IssueNodeHeartbeatToken(authNode.NodeId);
+        var (routerToken, expiresAt) = tokenService.IssueNodeHeartbeatToken(nodeId);
         var embedding = embeddingService.ComputeAgentCardEmbedding(request.AgentCard);
 
         var node = new NodeModel
         {
-            NodeId = authNode.NodeId,
+            NodeId = nodeId,
             HostUrl = request.HostUrl,
             Capabilities = request.Capabilities ?? [],
             WorkspaceModes = request.WorkspaceModes ?? [],
@@ -62,7 +97,20 @@ public static class NodeLifecycleRoutes
 
         registry.UpsertNode(node);
 
-        return TypedResults.Ok(new RegisterNodeResponse(authNode.NodeId, routerToken, expiresAt));
+        return TypedResults.Ok(new RegisterNodeResponse(nodeId, routerToken, expiresAt, newSecret));
+    }
+
+    private static async Task<bool> SecretIsValidAsync(IAuthService authService, string nodeId, string secret, CancellationToken ct)
+    {
+        try
+        {
+            await authService.LoginNodeAsync(nodeId, secret, ct);
+            return true;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest)
+        {
+            return false;
+        }
     }
 
     private static IResult HeartbeatAsync(

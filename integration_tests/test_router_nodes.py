@@ -77,6 +77,35 @@ def test_router_publishes_its_signing_key_as_jwks(stack: Stack, admin: str):
     stack.tool(admin, "admin_delete_node", {"target_node_id": reg["nodeId"], "confirm": True})
 
 
+def test_registration_hands_the_node_its_secret_once(stack: Stack, admin: str):
+    node_id = f"sec-{uuid.uuid4().hex[:8]}"
+    status, body = stack.register_node(node_id)
+    try:
+        assert status == 200 and body["secret"], body
+        assert stack.login(node_id, body["secret"])                    # the node can log in to the auth node
+        status, again = stack.register_node(node_id, secret=body["secret"])
+        assert status == 200 and again.get("secret") is None, again    # never handed out twice
+    finally:
+        stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
+
+
+def test_a_node_re_registers_with_its_secret(stack: Stack, admin: str):
+    node_id = f"rereg-{uuid.uuid4().hex[:8]}"
+    _, first = stack.register_node(node_id, host_url="http://old.invalid:1")
+    try:
+        assert stack.register_node(node_id)[0] == 409                              # no secret
+        assert stack.register_node(node_id, secret="sk_wrong")[0] == 401           # wrong secret
+        assert stack.register_node(node_id, secret=first["secret"], token="nope")[0] == 401  # still needs the registration token
+        status, again = stack.register_node(node_id, host_url="http://new.invalid:1", secret=first["secret"])
+        assert status == 200, again
+        assert stack.heartbeat(node_id, again["token"], 0)[0] == 200
+        assert stack.tool(admin, "get_node", {"node_id": node_id}).data["hostUrl"] == "http://new.invalid:1"
+    finally:
+        stack.tool(admin, "admin_delete_node", {"target_node_id": node_id, "confirm": True})
+    # once deleted, the secret is worthless and the id is free again
+    assert stack.register_node(node_id, secret=first["secret"])[0] == 401
+
+
 # ── tasks ───────────────────────────────────────────────────────────────────
 
 def test_send_task_runs_to_completion_through_the_router(stack: Stack, admin: str, caller):

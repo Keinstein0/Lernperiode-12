@@ -47,11 +47,11 @@ More options are in [`integration_tests/README.md`](integration_tests/README.md)
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 49 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 52 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
-| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 30 passed, 7 xfailed |
+| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 32 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch
 contract problems between the two. The interaction tests can, and
@@ -83,19 +83,14 @@ bug and security review.
    A2A v1.0 renamed them (`SendMessage`, `GetTask`, …).
 3. *(xfail)* **Extended agent cards never parse.** `GetExtendedAgentCardAsync` uses `Deserialize<AgentCard>()`
    with default (case-sensitive) JSON options, so any camelCase card fails.
-4. *(xfail)* **Nodes can't log in.** Registration drops the Auth node's one-time secret, so a node
-   registered through the router can never get a token of its own.
-5. *(xfail)* **Text heartbeat statuses are rejected.** `"free"` / `"busy"` get `400`; only `0` / `1`
+4. *(xfail)* **Text heartbeat statuses are rejected.** `"free"` / `"busy"` get `400`; only `0` / `1`
    work (there's no `JsonStringEnumConverter`).
-6. *(xfail)* **All tool errors look the same.** Every error reaches the client as "An error occurred
+5. *(xfail)* **All tool errors look the same.** Every error reaches the client as "An error occurred
    invoking '…'", because plain exceptions are hidden by the MCP SDK.
-7. **No way back after an outage.** Heartbeats renew a node's token now, but a node whose
-   token expired while it was offline can't re-register (`409`). The compose file uses a
-   24 h token lifetime, and the mock nodes save their latest token, to work around it.
-8. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
+6. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
    also drops `newrouter/data/RouterDb.cs`. Ignoring `data/*.db*` instead of `data/` fixes it;
    then `docker/router.Dockerfile` can be deleted and compose can point at `./newrouter`.
-9. **Secrets are committed.** The dev service token and registration token sit in
+7. **Secrets are committed.** The dev service token and registration token sit in
    `newrouter/appsettings.json` and `newrouter/docker-compose.yml`. This stack overrides both from `.env`.
-10. **Clients can't log in through the router.** There's no login route, so clients can only
-    get tokens from the Auth node directly (see `get_token.py`).
+8. **Clients can't log in through the router.** There's no login route, so clients can only
+   get tokens from the Auth node directly (see `get_token.py`).
