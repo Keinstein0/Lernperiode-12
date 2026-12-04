@@ -1,4 +1,0 @@
-$kind: http-request
-url: "{{base-url}}/task"
-method: GET
-order: 1000

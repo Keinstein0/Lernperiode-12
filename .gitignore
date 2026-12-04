@@ -1,19 +1,19 @@
 __pycache__
+.pytest_cache/
 .vscode/settings.json
 
 # secrets for docker compose
 .env
 
-# node runtime data (state, reports, checkouts)
-nodes/**/data/
-nodes/**/work/
+# .NET build output
 newrouter/bin/
 newrouter/obj/
 newrouter.Tests/bin/
 newrouter.Tests/obj/
 
-# SQLite database files
+# SQLite database files & local signing keys
 *.db
 *.db-wal
 *.db-shm
+*.signing.pem
 newrouter/data/

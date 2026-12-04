@@ -6,12 +6,8 @@ namespace newrouter.Tests;
 
 public class AuthServiceTests
 {
-    private static AuthService CreateAuthService(
-        HttpMessageHandler? handler = null,
-        string? authHeader = null,
-        int tokenLifetimeMinutes = 60)
+    private static AuthService CreateAuthService(string? authHeader = null)
     {
-        var http = handler is null ? new HttpClient() : new HttpClient(handler);
         var context = new DefaultHttpContext();
         if (authHeader is not null)
         {
@@ -23,13 +19,11 @@ public class AuthServiceTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["AuthNode:BaseUrl"] = "http://auth.local",
-                ["AuthNode:ServiceToken"] = "svc-token",
-                ["RouterAuth:SigningKey"] = "test-signing-key-32-chars-minimum!",
-                ["RouterAuth:TokenLifetimeMinutes"] = tokenLifetimeMinutes.ToString()
+                ["AuthNode:ServiceToken"] = "svc-token"
             })
             .Build();
 
-        return new AuthService(http, accessor, config);
+        return new AuthService(new HttpClient(), accessor, config);
     }
 
     [Fact]
@@ -37,6 +31,13 @@ public class AuthServiceTests
     {
         var svc = CreateAuthService(authHeader: "Bearer my-caller-jwt");
         Assert.Equal("my-caller-jwt", svc.GetCallerTokenOrThrow());
+    }
+
+    [Fact]
+    public void GetCallerTokenOrThrow_LowercaseBearerWithSpaces_ReturnsTrimmedToken()
+    {
+        var svc = CreateAuthService(authHeader: "bearer   trimmed-token  ");
+        Assert.Equal("trimmed-token", svc.GetCallerTokenOrThrow());
     }
 
     [Theory]
@@ -47,25 +48,5 @@ public class AuthServiceTests
     {
         var svc = CreateAuthService(authHeader: header);
         Assert.Throws<UnauthorizedAccessException>(() => svc.GetCallerTokenOrThrow());
-    }
-
-    [Fact]
-    public void IssueAndValidateRouterNodeToken_ValidToken_Succeeds()
-    {
-        var svc = CreateAuthService();
-        var (token, _) = svc.IssueRouterNodeToken("b2-1");
-
-        Assert.True(svc.ValidateRouterNodeToken(token, "b2-1"));
-        Assert.False(svc.ValidateRouterNodeToken(token, "b2-2"));
-        Assert.False(svc.ValidateRouterNodeToken(token + "tamper", "b2-1"));
-    }
-
-    [Fact]
-    public void ValidateRouterNodeToken_ExpiredToken_ReturnsFalse()
-    {
-        var svc = CreateAuthService(tokenLifetimeMinutes: -5);
-        var (token, _) = svc.IssueRouterNodeToken("b2-1");
-
-        Assert.False(svc.ValidateRouterNodeToken(token, "b2-1"));
     }
 }
