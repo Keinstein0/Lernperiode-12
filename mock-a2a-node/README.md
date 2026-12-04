@@ -34,7 +34,7 @@ What it does:
   there's time to cancel it.
 - **Checks the router's token** on every JSON-RPC call: an ES256 JWT, verified against the
   router's `/.well-known/jwks.json`, with `aud` = this node's id, `scope` = `a2a:invoke`, the
-  issuer and the expiry. The ECDSA check is plain Python, so the node still needs no packages.
+  issuer and the expiry. Each token is accepted once (by `jti`), so a captured one can't be replayed. The ECDSA check is plain Python, so the node still needs no packages.
 - **Test hooks:** `GET /health`, `GET /_mock/calls` (every call the router made, with the
   token verdict) and `POST /_mock/reset`.
 

@@ -86,6 +86,13 @@ on a network the router can reach but nodes can't name. The router also only pas
 JSON-RPC answer to its own request (matching `id`), so another internal service's responses
 can't be read through it.
 
+**Use TLS between hosts.** The compose stack talks plain HTTP inside one Docker network, which is
+fine there. Across a LAN or the internet, put the router behind TLS (a reverse proxy, or Kestrel
+with a certificate) and give nodes `https://` host URLs; `Registry:AllowedHostSchemes=https` then
+refuses plain-HTTP nodes. Heartbeat tokens, invoke tokens and the node secret otherwise cross the
+network readable. Nodes (the wrapper and the mock node) accept each invoke token once (by `jti`),
+so a token captured on the wire can't be replayed, but the request it carried can still be read.
+
 The registration token is shared by all nodes: whoever has it can register any number of nodes
 under any free id. New nodes start with no permissions, so they can't be reached until an admin
 grants access, but treat the token like a password and rotate it if a node operator leaves.
@@ -104,7 +111,7 @@ the latest heartbeat answer (the mock node and the wrapper do).
 | Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 112 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
-| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
+| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 18 passed |
 | **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 40 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch

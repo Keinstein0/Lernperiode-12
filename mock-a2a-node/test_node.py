@@ -272,6 +272,13 @@ class NodeTests(unittest.TestCase):
             self.assertEqual(status, 401, name)
         self.assertEqual(rpc("tasks/get", {"id": "x"})[0], 200)
 
+    def test_a_token_works_once(self):
+        tok = router_token()
+        self.assertEqual(rpc("tasks/get", {"id": "x"}, token=tok)[0], 200)
+        status, j = rpc("tasks/get", {"id": "x"}, token=tok)
+        self.assertEqual(status, 401)
+        self.assertIn("replayed", j["error"]["message"])
+
     def test_tampered_token_is_rejected(self):
         h, p, sig = router_token().split(".")
         claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))

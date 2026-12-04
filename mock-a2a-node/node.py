@@ -17,7 +17,8 @@ What it does, in the router's terms (newrouter/):
                        "slow" takes 20x longer (time to cancel it).
   * checks the caller: every JSON-RPC call must carry a router invoke token, an
                        ES256 JWT verified against {ROUTER_URL}/.well-known/jwks.json
-                       (aud = this node id, scope a2a:invoke, iss, exp).
+                       (aud = this node id, scope a2a:invoke, iss, exp), each token
+                       accepted once (jti), so a captured one can't be replayed.
   * keeps its token:   heartbeat answers carry a renewed token; it's saved to
                        STATE_FILE with the node's secret (handed out at the first
                        registration), so a restarted node can carry on, and a node
@@ -277,6 +278,8 @@ def b64url(data: str) -> bytes:
 
 
 _JWKS: dict[str, tuple[int, int]] = {}
+_SEEN_JTIS: dict[str, int] = {}        # jti -> exp: each invoke token works once (no replay)
+_SEEN_LOCK = threading.Lock()
 
 
 def jwks_key(kid: str):
@@ -318,6 +321,16 @@ def token_ok(auth_header: str) -> tuple[bool, str]:
         return False, f"scope {claims.get('scope')!r} is not a2a:invoke"
     if not isinstance(claims.get("exp"), int) or claims["exp"] < time.time():
         return False, "expired"
+    jti = claims.get("jti")
+    if not isinstance(jti, str) or not jti:
+        return False, "missing jti"
+    with _SEEN_LOCK:
+        now_ = time.time()
+        for old in [j for j, exp in _SEEN_JTIS.items() if exp < now_]:
+            del _SEEN_JTIS[old]
+        if jti in _SEEN_JTIS:
+            return False, "replayed token"
+        _SEEN_JTIS[jti] = claims["exp"]
     return True, "verified"
 
 

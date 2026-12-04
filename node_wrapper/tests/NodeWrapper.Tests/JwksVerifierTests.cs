@@ -77,4 +77,19 @@ public class JwksVerifierTests
         Assert.True(result.IsValid);
         Assert.Equal(2, fetchCount);
     }
+
+    [Fact]
+    public async Task ValidateInvokeToken_EachTokenWorksOnce_AReplayIsRejected()
+    {
+        using var key = new TestEs256Key();
+        using var http = new HttpClient(new StubHttpMessageHandler(_ => StubHttpMessageHandler.JsonResponse(key.JwksJson)));
+        using var verifier = new JwksVerifier(http, "http://router.local");
+
+        var jwt = key.SignJwt(aud: "b2-coder");
+        Assert.True((await verifier.ValidateInvokeTokenAsync($"Bearer {jwt}", "b2-coder")).IsValid);
+        var replay = await verifier.ValidateInvokeTokenAsync($"Bearer {jwt}", "b2-coder");
+        Assert.False(replay.IsValid);
+        Assert.Contains("replay", replay.FailureReason);
+        Assert.True((await verifier.ValidateInvokeTokenAsync($"Bearer {key.SignJwt(aud: "b2-coder")}", "b2-coder")).IsValid);
+    }
 }

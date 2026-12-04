@@ -9,7 +9,7 @@ A tiny, zero-reflection **.NET Native AOT** adapter that turns any standard A2A 
    Node id, router token and the node's secret (handed out at the first registration) are kept in `STATE_FILE`, so a
    restarted wrapper resumes with its saved token, and re-registers with its secret if the router no longer accepts
    the token (e.g. after a router key change). If the secret is rejected (the node was deleted), it registers anew.
-5. Verifies inbound Router `ES256` invoke JWTs (`iss`, `sub == "router"`, `aud == <this-node>`, `scope == "a2a:invoke"`, `exp`), strips Router auth headers, injects optional upstream auth, and proxies A2A JSON-RPC + unbuffered SSE streams.
+5. Verifies inbound Router `ES256` invoke JWTs (`iss`, `sub == "router"`, `aud == <this-node>`, `scope == "a2a:invoke"`, `exp`; each `jti` is accepted once, so a captured token can't be replayed), strips Router auth headers, injects optional upstream auth, and proxies A2A JSON-RPC + unbuffered SSE streams.
 
 ## Quick wrap any A2A Docker image
 
