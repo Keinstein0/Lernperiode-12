@@ -68,6 +68,7 @@ services:
       ROUTER_URL: http://router:8080
       REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
       VERIFY_TOKENS: "1"            # check the router's ES256 tokens against its JWKS
+      MOCK_TEST_HOOKS: "1"          # /_mock/calls and /_mock/reset, used by integration_tests
       HEARTBEAT_SECONDS: "20"
       TASK_STEP_SECONDS: "1"
       NODE_ID: mock-coder

@@ -21,7 +21,7 @@ def free_port() -> int:
 
 ROUTER_PORT, NODE_PORT = free_port(), free_port()
 STATE_PATH = os.path.join(__import__("tempfile").mkdtemp(), "registration.json")
-os.environ.update(ROUTER_URL=f"http://127.0.0.1:{ROUTER_PORT}", REGISTRATION_TOKEN="reg-secret", STATE_FILE=STATE_PATH,
+os.environ.update(ROUTER_URL=f"http://127.0.0.1:{ROUTER_PORT}", REGISTRATION_TOKEN="reg-secret", STATE_FILE=STATE_PATH, MOCK_TEST_HOOKS="1",
                   NODE_ID="unit-node", PORT=str(NODE_PORT),
                   TASK_STEP_SECONDS="0.05", HEARTBEAT_SECONDS="0.1", REGISTER="0",
                   NODE_DESCRIPTION="writes python code", NODE_SKILLS="code review;refactoring")
@@ -271,6 +271,27 @@ class NodeTests(unittest.TestCase):
             status, j = rpc("tasks/get", {"id": "x"}, token=tok)
             self.assertEqual(status, 401, name)
         self.assertEqual(rpc("tasks/get", {"id": "x"})[0], 200)
+
+    def test_test_hooks_are_off_by_default(self):
+        os.environ["MOCK_TEST_HOOKS"] = "0"
+        try:
+            self.assertEqual(call("GET", "/_mock/calls")[0], 404)
+            self.assertEqual(call("POST", "/_mock/reset", {})[0], 404)
+        finally:
+            os.environ["MOCK_TEST_HOOKS"] = "1"
+        self.assertEqual(call("GET", "/_mock/calls")[0], 200)
+
+    def test_a_caller_cannot_choose_a_task_id(self):
+        status, j = rpc("message/send", message("hi", taskId="my-own-id"))
+        self.assertEqual(j["error"]["code"], -32001)                       # unknown task, not created
+
+    def test_a_running_task_can_be_continued_a_finished_one_not(self):
+        tid = rpc("message/send", message("slow job"))[1]["result"]["id"]
+        cont = rpc("message/send", message("more input", taskId=tid))[1]["result"]
+        self.assertEqual(cont["id"], tid)
+        self.assertEqual(len(cont["history"]), 2)
+        rpc("tasks/cancel", {"id": tid})
+        self.assertEqual(rpc("message/send", message("again", taskId=tid))[1]["error"]["code"], -32002)
 
     def test_a_token_works_once(self):
         tok = router_token()

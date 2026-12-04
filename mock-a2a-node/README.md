@@ -35,8 +35,12 @@ What it does:
 - **Checks the router's token** on every JSON-RPC call: an ES256 JWT, verified against the
   router's `/.well-known/jwks.json`, with `aud` = this node's id, `scope` = `a2a:invoke`, the
   issuer and the expiry. Each token is accepted once (by `jti`), so a captured one can't be replayed. The ECDSA check is plain Python, so the node still needs no packages.
-- **Test hooks:** `GET /health`, `GET /_mock/calls` (every call the router made, with the
-  token verdict) and `POST /_mock/reset`.
+- **Test hooks:** `GET /health`; with `MOCK_TEST_HOOKS=1` also `GET /_mock/calls` (every call the
+  router made, with the token verdict and the full task contents) and `POST /_mock/reset`. They
+  have no auth, so they're off by default; only the test stack turns them on.
+- **Follows A2A for `message.taskId`:** it continues a running task (`-32001` for an unknown id,
+  `-32002` for a finished task); a caller can't create a task under an id of its choosing.
+- **A test double only.** Don't run it outside a test stack.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -52,6 +56,7 @@ What it does:
 | `PORT` | `9000` | Listen port |
 | `TASK_STEP_SECONDS` | `1` | Length of each simulated task step |
 | `HEARTBEAT_SECONDS` | `20` | Heartbeat interval |
+| `MOCK_TEST_HOOKS` | `0` | `1` turns on `/_mock/calls` and `/_mock/reset` |
 | `STATE_FILE` | `/data/registration.json` in Docker | Where the router token and the node's secret are kept |
 
 Unit tests (standard library, no router needed):

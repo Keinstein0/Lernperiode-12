@@ -23,8 +23,8 @@ What it does, in the router's terms (newrouter/):
                        STATE_FILE with the node's secret (handed out at the first
                        registration), so a restarted node can carry on, and a node
                        whose token stopped working re-registers with the secret.
-  * test hooks:        GET /health, GET /_mock/calls (what the router sent),
-                       POST /_mock/reset
+  * test hooks:        GET /health; with MOCK_TEST_HOOKS=1 also GET /_mock/calls
+                       (what the router sent, incl. task contents) and POST /_mock/reset
 
 The router currently speaks the A2A v0.3 method names and only accepts numeric
 heartbeat statuses (Free=0, Busy=1), so that's what this node sends/answers.
@@ -138,13 +138,22 @@ def snapshot(task: dict, history_length: int | None = None) -> dict:
 
 
 def create_task(params: dict) -> dict:
+    """A new task, or (message.taskId) a further message for a running task, as in A2A: the node
+    picks task ids; a caller can't create a task under an id of its choosing."""
     message = params.get("message")
     if not isinstance(message, dict) or not isinstance(message.get("parts"), list):
         raise RpcError(-32602, "params.message with parts is required")
-    task_id = message.get("taskId") or str(uuid.uuid4())
+    if message.get("taskId"):
+        with STATE.lock:
+            task = STATE.tasks.get(str(message["taskId"]))
+            if task is None:
+                raise RpcError(-32001, "Task not found")
+            if task["status"]["state"] in TERMINAL:
+                raise RpcError(-32002, "Task is already finished")
+            task["history"].append(message)
+            return task
+    task_id = str(uuid.uuid4())
     with STATE.lock:
-        if task_id in STATE.tasks:
-            raise RpcError(-32602, f"task {task_id} already exists")
         task = {
             "kind": "task",
             "id": task_id,
@@ -334,6 +343,11 @@ def token_ok(auth_header: str) -> tuple[bool, str]:
     return True, "verified"
 
 
+def test_hooks() -> bool:
+    """/_mock/calls (full task contents) and /_mock/reset are for the test stack only."""
+    return os.getenv("MOCK_TEST_HOOKS", "0") == "1"
+
+
 # ── HTTP ────────────────────────────────────────────────────────────────────
 
 SEND = {"message/send", "SendMessage"}
@@ -377,14 +391,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             return self._json(200, {"ok": True, "registered": STATE.registered.is_set(),
                                      "heartbeats": STATE.heartbeats, "busy": STATE.busy()})
-        if self.path == "/_mock/calls":
+        if self.path == "/_mock/calls" and test_hooks():
             with STATE.lock:
                 return self._json(200, list(STATE.calls))
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
         raw = self._body()
-        if self.path == "/_mock/reset":
+        if self.path == "/_mock/reset" and test_hooks():
             STATE.reset()
             return self._json(200, {"ok": True})
         if self.path not in ("/", "/a2a"):

@@ -111,7 +111,7 @@ the latest heartbeat answer (the mock node and the wrapper do).
 | Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 112 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
-| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 18 passed |
+| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 21 passed |
 | **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 40 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch
