@@ -75,8 +75,8 @@ Rieder:
 Morgen:
 - [ ] Alex+Neo: Integration Auth+Router
 - [ ] Alex: Bauen a2a agent wrapper
-- [ ] Neo: Auth node fertig
-- [ ] Neo: Integration Auth+Router mit automatisierten tests testen
+- [x] Neo: Auth node fertig
+- [x] Neo: Integration Auth+Router mit automatisierten tests testen
 - [ ] Alex+Neo: Testen Router -> A2A client
 
 - [ ] Vincent: Frontend mit tatsächlichen datenquellen testen (benötigt Router tests fertig)
