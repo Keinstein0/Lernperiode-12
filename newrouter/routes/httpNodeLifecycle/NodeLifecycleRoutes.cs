@@ -40,6 +40,11 @@ public static class NodeLifecycleRoutes
             }
         }
 
+        if (NodeHostPolicy.Check(request.HostUrl, configuration) is { } hostProblem)
+        {
+            return TypedResults.BadRequest(new { error = hostProblem });
+        }
+
         // Re-registration: a node that knows its secret may register again under its id, e.g. after
         // a restart, an expired token, or a new router signing key. It gets a fresh token.
         string nodeId;

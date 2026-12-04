@@ -53,13 +53,35 @@ public sealed class A2AProxyService : IA2AProxyService
 
     private async Task<JsonElement> SendJsonRpcAsync(string nodeId, string hostUrl, string method, object @params, CancellationToken ct)
     {
-        using var req = CreateJsonRpcRequest(nodeId, hostUrl, method, @params);
+        using var req = CreateJsonRpcRequest(nodeId, hostUrl, method, @params, out var requestId);
         var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
 
-        var doc = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        JsonElement doc;
+        try
+        {
+            doc = await resp.Content.ReadFromJsonAsync<JsonElement>(ct);
+        }
+        catch (JsonException)
+        {
+            throw NotJsonRpc(nodeId);
+        }
+
+        // Only a JSON-RPC answer to this very request is passed on: a hostUrl pointing at some
+        // other (internal) service can't be used to read that service's responses.
+        if (doc.ValueKind != JsonValueKind.Object ||
+            !doc.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String || version.GetString() != "2.0" ||
+            !doc.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || id.GetString() != requestId ||
+            !(doc.TryGetProperty("result", out _) || doc.TryGetProperty("error", out _)))
+        {
+            throw NotJsonRpc(nodeId);
+        }
+
         return doc.TryGetProperty("result", out var result) ? result : doc;
     }
+
+    private static InvalidOperationException NotJsonRpc(string nodeId) =>
+        new($"Node '{nodeId}' did not answer with a JSON-RPC response to the request.");
 
     private async IAsyncEnumerable<string> StreamJsonRpcAsync(
         string nodeId,
@@ -68,7 +90,7 @@ public sealed class A2AProxyService : IA2AProxyService
         object @params,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        using var req = CreateJsonRpcRequest(nodeId, hostUrl, method, @params);
+        using var req = CreateJsonRpcRequest(nodeId, hostUrl, method, @params, out _);
         using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
 
@@ -84,15 +106,16 @@ public sealed class A2AProxyService : IA2AProxyService
         }
     }
 
-    private HttpRequestMessage CreateJsonRpcRequest(string nodeId, string hostUrl, string method, object @params)
+    private HttpRequestMessage CreateJsonRpcRequest(string nodeId, string hostUrl, string method, object @params, out string requestId)
     {
+        requestId = Guid.NewGuid().ToString("N");
         var (token, _) = _tokenService.IssueNodeInvokeToken(nodeId);
         var req = new HttpRequestMessage(HttpMethod.Post, hostUrl.TrimEnd('/'));
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Content = JsonContent.Create(new
         {
             jsonrpc = "2.0",
-            id = Guid.NewGuid().ToString("N"),
+            id = requestId,
             method,
             @params
         });

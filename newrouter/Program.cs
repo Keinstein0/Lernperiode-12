@@ -7,7 +7,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<IRouterTokenService, RouterTokenService>();
 builder.Services.AddHttpClient<IAuthService, AuthService>();
-builder.Services.AddHttpClient<IA2AProxyService, A2AProxyService>();
+builder.Services.AddHttpClient<IA2AProxyService, A2AProxyService>()
+    .ConfigurePrimaryHttpMessageHandler(sp => NodeHostPolicy.CreateHandler(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<RouterDb>();
 builder.Services.AddSingleton<INodeRegistryService, NodeRegistryService>();
 builder.Services.AddSingleton<IEmbeddingService, EmbeddingService>();

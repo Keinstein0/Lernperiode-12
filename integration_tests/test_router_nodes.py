@@ -106,6 +106,27 @@ def test_a_node_re_registers_with_its_secret(stack: Stack, admin: str):
     assert stack.register_node(node_id, secret=first["secret"])[0] == 401
 
 
+def test_registration_refuses_dangerous_host_urls(stack: Stack):
+    for url in ["http://169.254.169.254/latest/meta-data/", "http://127.0.0.1:8080/", "http://localhost/",
+                "file:///etc/passwd", "http://user:pw@mock-coder:9000/"]:
+        status, body = stack.register_node(f"ssrf-{uuid.uuid4().hex[:6]}", host_url=url)
+        assert status == 400, (url, status, body)
+
+
+def test_the_router_only_relays_json_rpc_answers(stack: Stack, admin: str, caller):
+    """A hostUrl pointing at some internal, non-A2A endpoint can't be used to read its answers."""
+    node_id, token = caller
+    ssrf_id = f"ssrf-{uuid.uuid4().hex[:6]}"
+    try:
+        assert stack.register_node(ssrf_id, host_url="http://mock-writer:9000/_mock/reset")[0] == 200
+        stack.grant(admin, node_id, ssrf_id)
+        r = stack.tool(token, "send_task", {"node_id": ssrf_id, "message": message("x")})
+        assert not r.ok, r                    # mock-writer answered {"ok": true}, which isn't JSON-RPC
+        assert '"ok"' not in json.dumps(r.raw)
+    finally:
+        stack.tool(admin, "admin_delete_node", {"target_node_id": ssrf_id, "confirm": True})
+
+
 # ── tasks ───────────────────────────────────────────────────────────────────
 
 def test_send_task_runs_to_completion_through_the_router(stack: Stack, admin: str, caller):
