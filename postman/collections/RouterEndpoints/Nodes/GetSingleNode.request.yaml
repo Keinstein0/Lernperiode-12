@@ -1,4 +1,0 @@
-$kind: http-request
-url: "{{base-url}}/node/{node-id}"
-method: GET
-order: 2000
