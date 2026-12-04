@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\newrouter\newrouter.csproj" />
+    <ProjectReference Include="..\node_wrapper\src\NodeWrapper\NodeWrapper.csproj" />
   </ItemGroup>
 
 </Project>

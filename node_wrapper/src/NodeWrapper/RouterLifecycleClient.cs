@@ -109,9 +109,7 @@ public sealed class RouterLifecycleClient
                         var rawCard = doc.RootElement.Clone();
 
                         var detectedRpcPath = ResolveUpstreamRpcPath(rawCard, _config.UpstreamRpcPathOverride);
-                        var finalCard = _config.RewriteAgentCardUrl
-                            ? RewriteCardUrl(rawCard, _config.NodePublicUrl)
-                            : rawCard;
+                        var finalCard = NormalizeAgentCard(rawCard, _config.NodePublicUrl, _config.RewriteAgentCardUrl);
                         var finalCardJson = JsonSerializer.Serialize(finalCard, WrapperJsonContext.Default.JsonElement);
 
                         lock (_stateLock)
@@ -175,7 +173,14 @@ public sealed class RouterLifecycleClient
         }
 
         using var resp = await _routerHttp.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errBody = await resp.Content.ReadAsStringAsync(ct);
+            throw new HttpRequestException(
+                $"Router registration failed with HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}): {errBody}",
+                null,
+                resp.StatusCode);
+        }
 
         var respBytes = await resp.Content.ReadAsByteArrayAsync(ct);
         var result = JsonSerializer.Deserialize(respBytes, WrapperJsonContext.Default.RegisterNodeResponse)
@@ -282,11 +287,23 @@ public sealed class RouterLifecycleClient
             return trimmed.StartsWith('/') ? trimmed : "/" + trimmed;
         }
 
-        if (agentCard.ValueKind == JsonValueKind.Object &&
-            agentCard.TryGetProperty("url", out var urlProp) &&
-            urlProp.ValueKind == JsonValueKind.String)
+        if (agentCard.ValueKind == JsonValueKind.Object)
         {
-            var urlStr = urlProp.GetString();
+            string? urlStr = null;
+            if (agentCard.TryGetProperty("url", out var urlProp) && urlProp.ValueKind == JsonValueKind.String)
+            {
+                urlStr = urlProp.GetString();
+            }
+            else if (agentCard.TryGetProperty("supportedInterfaces", out var ifaces) &&
+                     ifaces.ValueKind == JsonValueKind.Array &&
+                     ifaces.GetArrayLength() > 0 &&
+                     ifaces[0].ValueKind == JsonValueKind.Object &&
+                     ifaces[0].TryGetProperty("url", out var ifaceUrl) &&
+                     ifaceUrl.ValueKind == JsonValueKind.String)
+            {
+                urlStr = ifaceUrl.GetString();
+            }
+
             if (!string.IsNullOrWhiteSpace(urlStr) &&
                 Uri.TryCreate(urlStr, UriKind.Absolute, out var uri))
             {
@@ -301,7 +318,12 @@ public sealed class RouterLifecycleClient
         return "/";
     }
 
-    internal static JsonElement RewriteCardUrl(JsonElement agentCard, string publicUrl)
+    /// <summary>
+    /// Normalizes v0.3 or minimal third-party AgentCards so they satisfy A2A v1.0 strict
+    /// deserialization (e.g. required skill tags, supportedInterfaces, defaultInput/OutputModes)
+    /// and optionally rewrites the advertised URL to the wrapper's public URL.
+    /// </summary>
+    internal static JsonElement NormalizeAgentCard(JsonElement agentCard, string publicUrl, bool rewriteUrl)
     {
         if (agentCard.ValueKind != JsonValueKind.Object)
         {
@@ -312,23 +334,119 @@ public sealed class RouterLifecycleClient
         using (var writer = new Utf8JsonWriter(ms))
         {
             writer.WriteStartObject();
-            var wroteUrl = false;
+
+            bool hasName = false, hasDescription = false, hasVersion = false,
+                 hasCapabilities = false, hasSkills = false, hasSupportedInterfaces = false,
+                 hasDefaultInputModes = false, hasDefaultOutputModes = false, hasUrl = false;
+
             foreach (var prop in agentCard.EnumerateObject())
             {
-                if (string.Equals(prop.Name, "url", StringComparison.Ordinal))
+                switch (prop.Name)
                 {
-                    writer.WriteString("url", publicUrl);
-                    wroteUrl = true;
-                }
-                else
-                {
-                    prop.WriteTo(writer);
+                    case "name":
+                        hasName = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "description":
+                        hasDescription = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "version":
+                        hasVersion = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "capabilities":
+                        hasCapabilities = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "defaultInputModes":
+                        hasDefaultInputModes = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "defaultOutputModes":
+                        hasDefaultOutputModes = true;
+                        prop.WriteTo(writer);
+                        break;
+                    case "url":
+                        hasUrl = true;
+                        if (rewriteUrl)
+                            writer.WriteString("url", publicUrl);
+                        else
+                            prop.WriteTo(writer);
+                        break;
+                    case "supportedInterfaces":
+                        hasSupportedInterfaces = true;
+                        if (rewriteUrl && prop.Value.ValueKind == JsonValueKind.Array)
+                        {
+                            WriteRewrittenInterfaces(writer, prop.Value, publicUrl);
+                        }
+                        else
+                        {
+                            prop.WriteTo(writer);
+                        }
+                        break;
+                    case "skills":
+                        hasSkills = true;
+                        if (prop.Value.ValueKind == JsonValueKind.Array)
+                        {
+                            WriteNormalizedSkills(writer, prop.Value);
+                        }
+                        else
+                        {
+                            prop.WriteTo(writer);
+                        }
+                        break;
+                    default:
+                        prop.WriteTo(writer);
+                        break;
                 }
             }
 
-            if (!wroteUrl)
+            if (!hasName) writer.WriteString("name", "a2a-agent");
+            if (!hasDescription) writer.WriteString("description", "");
+            if (!hasVersion) writer.WriteString("version", "1.0.0");
+            if (!hasUrl && rewriteUrl) writer.WriteString("url", publicUrl);
+
+            if (!hasCapabilities)
             {
+                writer.WritePropertyName("capabilities");
+                writer.WriteStartObject();
+                writer.WriteEndObject();
+            }
+
+            if (!hasDefaultInputModes)
+            {
+                writer.WritePropertyName("defaultInputModes");
+                writer.WriteStartArray();
+                writer.WriteStringValue("text/plain");
+                writer.WriteEndArray();
+            }
+
+            if (!hasDefaultOutputModes)
+            {
+                writer.WritePropertyName("defaultOutputModes");
+                writer.WriteStartArray();
+                writer.WriteStringValue("text/plain");
+                writer.WriteEndArray();
+            }
+
+            if (!hasSkills)
+            {
+                writer.WritePropertyName("skills");
+                writer.WriteStartArray();
+                writer.WriteEndArray();
+            }
+
+            if (!hasSupportedInterfaces)
+            {
+                writer.WritePropertyName("supportedInterfaces");
+                writer.WriteStartArray();
+                writer.WriteStartObject();
                 writer.WriteString("url", publicUrl);
+                writer.WriteString("protocolBinding", "JSONRPC");
+                writer.WriteString("protocolVersion", "1.0");
+                writer.WriteEndObject();
+                writer.WriteEndArray();
             }
 
             writer.WriteEndObject();
@@ -336,6 +454,92 @@ public sealed class RouterLifecycleClient
 
         using var doc = JsonDocument.Parse(ms.ToArray());
         return doc.RootElement.Clone();
+    }
+
+    private static void WriteRewrittenInterfaces(Utf8JsonWriter writer, JsonElement interfaces, string publicUrl)
+    {
+        writer.WritePropertyName("supportedInterfaces");
+        writer.WriteStartArray();
+        foreach (var item in interfaces.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                item.WriteTo(writer);
+                continue;
+            }
+
+            writer.WriteStartObject();
+            bool wroteUrl = false, wroteBinding = false, wroteVersion = false;
+            foreach (var p in item.EnumerateObject())
+            {
+                switch (p.Name)
+                {
+                    case "url":
+                        writer.WriteString("url", publicUrl);
+                        wroteUrl = true;
+                        break;
+                    case "protocolBinding":
+                        wroteBinding = true;
+                        p.WriteTo(writer);
+                        break;
+                    case "protocolVersion":
+                        wroteVersion = true;
+                        p.WriteTo(writer);
+                        break;
+                    default:
+                        p.WriteTo(writer);
+                        break;
+                }
+            }
+            if (!wroteUrl) writer.WriteString("url", publicUrl);
+            if (!wroteBinding) writer.WriteString("protocolBinding", "JSONRPC");
+            if (!wroteVersion) writer.WriteString("protocolVersion", "1.0");
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void WriteNormalizedSkills(Utf8JsonWriter writer, JsonElement skills)
+    {
+        writer.WritePropertyName("skills");
+        writer.WriteStartArray();
+        var idx = 0;
+        foreach (var skill in skills.EnumerateArray())
+        {
+            idx++;
+            if (skill.ValueKind != JsonValueKind.Object)
+            {
+                skill.WriteTo(writer);
+                continue;
+            }
+
+            writer.WriteStartObject();
+            bool hasId = false, hasName = false, hasDescription = false, hasTags = false;
+            foreach (var p in skill.EnumerateObject())
+            {
+                switch (p.Name)
+                {
+                    case "id": hasId = true; break;
+                    case "name": hasName = true; break;
+                    case "description": hasDescription = true; break;
+                    case "tags": hasTags = true; break;
+                }
+                p.WriteTo(writer);
+            }
+
+            if (!hasId) writer.WriteString("id", $"skill-{idx}");
+            if (!hasName) writer.WriteString("name", $"Skill {idx}");
+            if (!hasDescription) writer.WriteString("description", "");
+            if (!hasTags)
+            {
+                writer.WritePropertyName("tags");
+                writer.WriteStartArray();
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
     }
 }
 

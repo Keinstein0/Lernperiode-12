@@ -80,6 +80,36 @@ public class RouterLifecycleClientTests
     }
 
     [Fact]
+    public void NormalizeAgentCard_UpcastsV03CardWithMissingSkillTagsAndInterfaces_AndDetectsV10RpcPath()
+    {
+        using var v03Doc = JsonDocument.Parse("""
+            {
+              "name": "Third Party Agent",
+              "url": "http://0.0.0.0:8080/a2a",
+              "skills": [{ "id": "s1", "name": "Do Thing", "description": "Does a thing" }]
+            }
+            """);
+
+        var normalized = RouterLifecycleClient.NormalizeAgentCard(
+            v03Doc.RootElement, "http://wrapped:9000", rewriteUrl: true);
+
+        Assert.Equal("http://wrapped:9000", normalized.GetProperty("url").GetString());
+        var iface = normalized.GetProperty("supportedInterfaces")[0];
+        Assert.Equal("http://wrapped:9000", iface.GetProperty("url").GetString());
+        Assert.Equal("JSONRPC", iface.GetProperty("protocolBinding").GetString());
+        Assert.Equal("1.0", iface.GetProperty("protocolVersion").GetString());
+        Assert.Equal(JsonValueKind.Array, normalized.GetProperty("skills")[0].GetProperty("tags").ValueKind);
+
+        using var v10Doc = JsonDocument.Parse("""
+            {
+              "name": "V1 Agent",
+              "supportedInterfaces": [{ "url": "http://127.0.0.1:8080/rpc", "protocolBinding": "JSONRPC", "protocolVersion": "1.0" }]
+            }
+            """);
+        Assert.Equal("/rpc", RouterLifecycleClient.ResolveUpstreamRpcPath(v10Doc.RootElement, null));
+    }
+
+    [Fact]
     public async Task RegisterAndHeartbeat_RotatesToken_ReportsBusyAndFree_AndHandlesEviction()
     {
         string? capturedRegToken = null;

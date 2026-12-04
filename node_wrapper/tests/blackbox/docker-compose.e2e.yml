@@ -1,0 +1,43 @@
+services:
+  stub-auth:
+    image: python:3.12-slim
+    volumes:
+      - ./stub_auth.py:/app/stub_auth.py:ro
+    command: ["python3", "/app/stub_auth.py"]
+
+  newrouter:
+    build:
+      context: ../../../newrouter
+      dockerfile: Dockerfile
+    depends_on:
+      - stub-auth
+    ports:
+      - "18080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      AuthNode__BaseUrl: http://stub-auth:5100
+      AuthNode__ServiceToken: e2e-service-token
+      RouterAuth__PrivateKeyPath: /data/router-signing.pem
+      RouterAuth__RegistrationToken: e2e-reg-token
+      RouterAuth__Issuer: uniskv2-router
+      RouterAuth__TokenLifetimeSeconds: "30"
+      RouterAuth__InvokeTokenLifetimeSeconds: "60"
+      Registry__HeartbeatTimeoutSeconds: "90"
+      Database__Path: /data/router.db
+
+  # Single-container Method B wrapped third-party A2A image!
+  mock-agent:
+    image: unisk-mock-agent:e2e
+    depends_on:
+      - newrouter
+    ports:
+      - "19000:9000"
+    environment:
+      ROUTER_URL: http://newrouter:8080
+      NODE_ID: mock-agent
+      NODE_PUBLIC_URL: http://mock-agent:9000
+      REGISTRATION_TOKEN: e2e-reg-token
+      HEARTBEAT_INTERVAL_SECONDS: "5"
+      NODE_WORKSPACE_MODES: "files"
+      NODE_CAPABILITIES: "mock,a2a"
