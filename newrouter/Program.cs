@@ -28,6 +28,8 @@ builder.Services
     .WithHttpTransport()
     .WithToolsFromAssembly();
 
+RouterStartupChecks.Validate(builder.Configuration);
+
 var app = builder.Build();
 
 app.UseRegistrationSizeLimit();

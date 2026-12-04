@@ -50,6 +50,8 @@ variables (`Registry__AllowLoopbackHosts=true`).
 
 | Setting | Default | What it does |
 |---|---|---|
+| `RouterAuth:RegistrationToken` | **required** | Nodes send it as `X-Registration-Token` to register (compared in constant time). The router refuses to start without it |
+| `RouterAuth:AllowOpenRegistration` | `false` | Run without a registration token, letting anyone register nodes. Only on purpose |
 | `Registry:AllowLoopbackHosts` | `false` | Node `hostUrl`s may not point at loopback (`127.0.0.0/8`, `::1`, `localhost`). Turn on for local development without Docker |
 | `Registry:AllowedHostSchemes` | `http,https` | Allowed `hostUrl` schemes |
 | `Registry:MaxRegistrationBytes` | `262144` (256 KiB) | Largest registration (agent card and all); bigger ones get `413` |
@@ -67,6 +69,10 @@ on a network the router can reach but nodes can't name. The router also only pas
 JSON-RPC answer to its own request (matching `id`), so another internal service's responses
 can't be read through it.
 
+The registration token is shared by all nodes: whoever has it can register any number of nodes
+under any free id. New nodes start with no permissions, so they can't be reached until an admin
+grants access, but treat the token like a password and rotate it if a node operator leaves.
+
 **Node tokens rotate.** Each heartbeat answer carries a new token, which replaces the one just
 used: the router stores the current token's `jti` per node, so any older token (and any token
 from before a re-registration) gets `401`. A leaked token works only until the real node's next
@@ -78,7 +84,7 @@ the latest heartbeat answer (the mock node and the wrapper do).
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 97 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 104 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
 | Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |

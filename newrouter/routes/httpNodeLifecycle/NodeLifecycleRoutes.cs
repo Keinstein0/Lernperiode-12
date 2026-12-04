@@ -62,14 +62,13 @@ public static class NodeLifecycleRoutes
         IConfiguration configuration,
         CancellationToken ct)
     {
+        // An empty token means open registration, which the router only starts with when
+        // RouterAuth:AllowOpenRegistration is set (RouterStartupChecks).
         var expectedRegToken = configuration["RouterAuth:RegistrationToken"];
-        if (!string.IsNullOrWhiteSpace(expectedRegToken))
+        if (!string.IsNullOrWhiteSpace(expectedRegToken) &&
+            !RouterStartupChecks.SecretEquals(httpContext.Request.Headers["X-Registration-Token"].ToString(), expectedRegToken))
         {
-            var providedRegToken = httpContext.Request.Headers["X-Registration-Token"].ToString();
-            if (!string.Equals(providedRegToken, expectedRegToken, StringComparison.Ordinal))
-            {
-                return TypedResults.Unauthorized();
-            }
+            return TypedResults.Unauthorized();
         }
 
         // Everything is checked before an identity is created at the auth node, so a bad request
