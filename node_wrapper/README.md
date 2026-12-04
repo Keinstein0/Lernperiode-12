@@ -46,4 +46,9 @@ not ready), the wrapper retries with backoff (1 s doubling to 30 s) and `/health
 An answer that means misconfiguration (wrong registration token `401`, refused `hostUrl` `400`,
 node id taken without a secret `409`) stops it.
 
+While running, a heartbeat answered with `401` (the router no longer accepts the token, e.g. a new
+router key) or `404` (the router forgot the node) makes the wrapper stop serving (`503` on the proxy
+and `/healthz`) and re-register with its secret, retrying with every heartbeat until it works. If an
+admin deleted the node, its secret is rejected and it registers as a new node with no permissions.
+
 Exit codes: the wrapped child's exit code if it failed, `1` if the router refused the registration, else `0`.

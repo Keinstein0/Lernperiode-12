@@ -312,6 +312,20 @@ public sealed class RouterLifecycleClient
         }
     }
 
+    /// <summary>The router no longer accepts this node's token: stop serving (503) until re-registered.</summary>
+    public void MarkUnregistered()
+    {
+        lock (_stateLock) _currentToken = null;
+    }
+
+    /// <summary>Registers again with the agent card found at start (with the secret, see <see cref="RegisterAsync"/>).</summary>
+    public async Task ReRegisterAsync(CancellationToken ct = default)
+    {
+        var cardJson = CachedAgentCardJson ?? throw new InvalidOperationException("No agent card yet; InitializeAsync has not run.");
+        using var doc = JsonDocument.Parse(cardJson);
+        await RegisterAsync(doc.RootElement.Clone(), ct);
+    }
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         var card = await ProbeUpstreamAgentCardAsync(ct);
@@ -730,11 +744,39 @@ public sealed class RouterLifecycleHostedService : BackgroundService
         using var timer = new PeriodicTimer(_config.HeartbeatInterval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            var outcome = await _lifecycle.SendHeartbeatOnceAsync(stoppingToken);
-            if (outcome == HeartbeatOutcome.NotFound)
+            if (_lifecycle.IsRegistered)
             {
-                _logger.LogWarning("Stopping heartbeat loop because node was evicted by router.");
-                break;
+                var outcome = await _lifecycle.SendHeartbeatOnceAsync(stoppingToken);
+                if (outcome is not (HeartbeatOutcome.NotFound or HeartbeatOutcome.Unauthorized))
+                {
+                    continue;
+                }
+
+                // 401: the router no longer accepts the token (new router key, token replaced).
+                // 404: the router forgot the node (evicted, router database lost).
+                // Either way: stop serving, and register again with the secret.
+                _logger.LogWarning("Router answered {Outcome} to the heartbeat; re-registering.", outcome);
+                _lifecycle.MarkUnregistered();
+            }
+
+            try
+            {
+                await _lifecycle.ReRegisterAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                _logger.LogWarning("Re-registration failed ({Reason}); retrying with the next heartbeat.", ex.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "The router refused the re-registration; stopping.");
+                Environment.ExitCode = 1;
+                _lifetime.StopApplication();
+                return;
             }
         }
     }

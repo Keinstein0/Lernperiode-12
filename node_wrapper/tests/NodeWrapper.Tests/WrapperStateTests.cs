@@ -186,4 +186,60 @@ public class WrapperStateTests : IDisposable
         Assert.Equal("b2-coder", router.Registrations[1].GetProperty("nodeId").GetString());   // ... it keeps its id
         Assert.Equal("sk_first", router.Registrations[1].GetProperty("secret").GetString());
     }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]   // e.g. a new router key
+    [InlineData(HttpStatusCode.NotFound)]       // e.g. the router lost its database
+    public async Task WhileRunning_ARejectedHeartbeat_LeadsToReRegistration_NotAZombie(HttpStatusCode rejection)
+    {
+        var router = new FakeRouter();
+        var cfg = Config() with { HeartbeatInterval = TimeSpan.FromMilliseconds(30) };
+        var (wrapper, r, u, v) = Wrapper(router, cfg);
+        var lifetime = new StubLifetime();
+        var service = new RouterLifecycleHostedService(wrapper, cfg, NullLogger<RouterLifecycleHostedService>.Instance, lifetime);
+        using (r) using (u) using (v)
+        {
+            await service.StartAsync(CancellationToken.None);
+            await WaitAsync(() => router.HeartbeatTokens.Count >= 1);
+
+            router.HeartbeatStatus = rejection;
+            await WaitAsync(() => router.Registrations.Count >= 2);
+            router.HeartbeatStatus = HttpStatusCode.OK;
+            var beats = router.HeartbeatTokens.Count;
+            await WaitAsync(() => router.HeartbeatTokens.Count > beats + 1);   // heartbeating again
+            await service.StopAsync(CancellationToken.None);
+        }
+
+        Assert.Equal("sk_first", router.Registrations[1].GetProperty("secret").GetString());
+        Assert.True(wrapper.IsRegistered);
+        Assert.False(lifetime.Stopped);
+    }
+
+    [Fact]
+    public void MarkUnregistered_StopsServing()
+    {
+        var (wrapper, r, u, v) = Wrapper(new FakeRouter(), Config());
+        using (r) using (u) using (v)
+        {
+            wrapper.InitializeAsync().GetAwaiter().GetResult();
+            Assert.True(wrapper.IsRegistered);
+            wrapper.MarkUnregistered();
+            Assert.False(wrapper.IsRegistered);   // proxy and /healthz answer 503 while unregistered
+        }
+    }
+
+    private sealed class StubLifetime : Microsoft.Extensions.Hosting.IHostApplicationLifetime
+    {
+        public bool Stopped { get; private set; }
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() => Stopped = true;
+    }
+
+    private static async Task WaitAsync(Func<bool> condition)
+    {
+        for (var i = 0; i < 300 && !condition(); i++) await Task.Delay(10);
+        Assert.True(condition(), "condition not met in time");
+    }
 }
