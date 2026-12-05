@@ -85,6 +85,20 @@ public sealed class RouterDb
             CREATE INDEX IF NOT EXISTS idx_task_routes_context_id
                 ON task_routes (context_id);
             """);
+
+        // Added later (R4): the jti of the one heartbeat token that is currently valid per node.
+        AddColumnIfMissing(conn, "nodes", "token_jti", "TEXT NULL");
+    }
+
+    private static void AddColumnIfMissing(SqliteConnection conn, string table, string column, string definition)
+    {
+        using var check = conn.CreateCommand();
+        check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $column;";
+        check.Parameters.AddWithValue("$column", column);
+        if (Convert.ToInt64(check.ExecuteScalar()) == 0)
+        {
+            ExecuteNonQuery(conn, $"ALTER TABLE {table} ADD COLUMN {column} {definition};");
+        }
     }
 
     private static string ResolveDbPath(IConfiguration configuration)

@@ -28,6 +28,11 @@ public sealed class JwksVerifier : IDisposable
     private Dictionary<string, ECDsa> _keys = new(StringComparer.Ordinal);
     private DateTimeOffset _lastRefreshUtc = DateTimeOffset.MinValue;
 
+    // jti -> exp of every invoke token accepted and not yet expired: each token works once,
+    // so one captured on the wire (plain HTTP) can't be replayed.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _seenJtis = new(StringComparer.Ordinal);
+    private long _lastPruneUnix;
+
     public JwksVerifier(
         HttpClient http,
         string routerBaseUrl,
@@ -186,8 +191,17 @@ public sealed class JwksVerifier : IDisposable
             if (!payload.TryGetProperty("exp", out var expProp) || !expProp.TryGetInt64(out var expUnix))
                 return TokenValidationResult.Invalid("Missing or invalid JWT exp.");
 
-            if (expUnix <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (expUnix <= nowUnix)
                 return TokenValidationResult.Invalid("JWT is expired.");
+
+            if (!payload.TryGetProperty("jti", out var jtiProp) || jtiProp.ValueKind != JsonValueKind.String ||
+                string.IsNullOrEmpty(jtiProp.GetString()))
+                return TokenValidationResult.Invalid("Missing JWT jti.");
+
+            PruneSeenJtis(nowUnix);
+            if (!_seenJtis.TryAdd(jtiProp.GetString()!, expUnix))
+                return TokenValidationResult.Invalid("JWT was already used (replay).");
 
             return TokenValidationResult.Valid();
         }
@@ -208,6 +222,16 @@ public sealed class JwksVerifier : IDisposable
             _keys.Clear();
         }
         _refreshLock.Dispose();
+    }
+
+    private void PruneSeenJtis(long nowUnix)
+    {
+        if (nowUnix - Interlocked.Read(ref _lastPruneUnix) < 30) return;
+        Interlocked.Exchange(ref _lastPruneUnix, nowUnix);
+        foreach (var (jti, exp) in _seenJtis)
+        {
+            if (exp <= nowUnix) _seenJtis.TryRemove(jti, out _);
+        }
     }
 
     private bool ShouldRefreshForUnknownKid()

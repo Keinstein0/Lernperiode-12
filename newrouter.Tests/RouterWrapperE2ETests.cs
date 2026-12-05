@@ -191,7 +191,8 @@ public class RouterWrapperE2ETests
             ["RouterAuth:Issuer"] = "uniskv2-router",
             ["RouterAuth:RegistrationToken"] = "e2e-reg-token",
             ["RouterAuth:InvokeTokenLifetimeSeconds"] = "60",
-            ["Registry:HeartbeatTimeoutSeconds"] = "90"
+            ["Registry:HeartbeatTimeoutSeconds"] = "90",
+            ["Registry:AllowLoopbackHosts"] = "true"   // all test nodes run on 127.0.0.1
         };
         if (heartbeatTokenLifetimeSeconds.HasValue)
             cfgValues["RouterAuth:TokenLifetimeSeconds"] = heartbeatTokenLifetimeSeconds.Value.ToString();

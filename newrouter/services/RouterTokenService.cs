@@ -73,8 +73,15 @@ public sealed class RouterTokenService : IRouterTokenService, IDisposable
 
     public (string Token, DateTimeOffset ExpiresAt) IssueNodeHeartbeatToken(string nodeId)
     {
+        var (token, expiresAt, _) = IssueNodeHeartbeatTokenWithId(nodeId);
+        return (token, expiresAt);
+    }
+
+    public (string Token, DateTimeOffset ExpiresAt, string Jti) IssueNodeHeartbeatTokenWithId(string nodeId)
+    {
         var now = DateTimeOffset.UtcNow;
         var expiresAt = now.Add(_heartbeatLifetime);
+        var jti = Guid.NewGuid().ToString("N");
         var token = SignJwt(new
         {
             iss = Issuer,
@@ -83,9 +90,9 @@ public sealed class RouterTokenService : IRouterTokenService, IDisposable
             scope = HeartbeatScope,
             iat = now.ToUnixTimeSeconds(),
             exp = expiresAt.ToUnixTimeSeconds(),
-            jti = Guid.NewGuid().ToString("N")
+            jti
         });
-        return (token, expiresAt);
+        return (token, expiresAt, jti);
     }
 
     public (string Token, DateTimeOffset ExpiresAt) IssueNodeInvokeToken(string targetNodeId)
@@ -105,8 +112,12 @@ public sealed class RouterTokenService : IRouterTokenService, IDisposable
         return (token, expiresAt);
     }
 
-    public bool ValidateNodeHeartbeatToken(string token, string expectedNodeId)
+    public bool ValidateNodeHeartbeatToken(string token, string expectedNodeId) =>
+        ValidateNodeHeartbeatToken(token, expectedNodeId, out _);
+
+    public bool ValidateNodeHeartbeatToken(string token, string expectedNodeId, out string? jti)
     {
+        jti = null;
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(expectedNodeId))
         {
             return false;
@@ -164,7 +175,15 @@ public sealed class RouterTokenService : IRouterTokenService, IDisposable
                 return false;
             }
 
-            return expUnix > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (expUnix <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            {
+                return false;
+            }
+
+            jti = payload.TryGetProperty("jti", out var jtiProp) && jtiProp.ValueKind == JsonValueKind.String
+                ? jtiProp.GetString()
+                : null;
+            return !string.IsNullOrEmpty(jti);
         }
         catch
         {

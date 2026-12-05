@@ -17,11 +17,14 @@ What it does, in the router's terms (newrouter/):
                        "slow" takes 20x longer (time to cancel it).
   * checks the caller: every JSON-RPC call must carry a router invoke token, an
                        ES256 JWT verified against {ROUTER_URL}/.well-known/jwks.json
-                       (aud = this node id, scope a2a:invoke, iss, exp).
+                       (aud = this node id, scope a2a:invoke, iss, exp), each token
+                       accepted once (jti), so a captured one can't be replayed.
   * keeps its token:   heartbeat answers carry a renewed token; it's saved to
-                       STATE_FILE so a restarted node can carry on.
-  * test hooks:        GET /health, GET /_mock/calls (what the router sent),
-                       POST /_mock/reset
+                       STATE_FILE with the node's secret (handed out at the first
+                       registration), so a restarted node can carry on, and a node
+                       whose token stopped working re-registers with the secret.
+  * test hooks:        GET /health; with MOCK_TEST_HOOKS=1 also GET /_mock/calls
+                       (what the router sent, incl. task contents) and POST /_mock/reset
 
 The router currently speaks the A2A v0.3 method names and only accepts numeric
 heartbeat statuses (Free=0, Busy=1), so that's what this node sends/answers.
@@ -98,6 +101,7 @@ class State:
         self.tasks: dict[str, dict] = {}
         self.calls: list[dict] = []          # every JSON-RPC call, for tests
         self.router_token: str | None = None
+        self.secret: str | None = None             # from the first registration; proves who we are
         self.registered = threading.Event()
         self.heartbeats = 0
 
@@ -134,13 +138,22 @@ def snapshot(task: dict, history_length: int | None = None) -> dict:
 
 
 def create_task(params: dict) -> dict:
+    """A new task, or (message.taskId) a further message for a running task, as in A2A: the node
+    picks task ids; a caller can't create a task under an id of its choosing."""
     message = params.get("message")
     if not isinstance(message, dict) or not isinstance(message.get("parts"), list):
         raise RpcError(-32602, "params.message with parts is required")
-    task_id = message.get("taskId") or str(uuid.uuid4())
+    if message.get("taskId"):
+        with STATE.lock:
+            task = STATE.tasks.get(str(message["taskId"]))
+            if task is None:
+                raise RpcError(-32001, "Task not found")
+            if task["status"]["state"] in TERMINAL:
+                raise RpcError(-32002, "Task is already finished")
+            task["history"].append(message)
+            return task
+    task_id = str(uuid.uuid4())
     with STATE.lock:
-        if task_id in STATE.tasks:
-            raise RpcError(-32602, f"task {task_id} already exists")
         task = {
             "kind": "task",
             "id": task_id,
@@ -274,6 +287,8 @@ def b64url(data: str) -> bytes:
 
 
 _JWKS: dict[str, tuple[int, int]] = {}
+_SEEN_JTIS: dict[str, int] = {}        # jti -> exp: each invoke token works once (no replay)
+_SEEN_LOCK = threading.Lock()
 
 
 def jwks_key(kid: str):
@@ -315,7 +330,22 @@ def token_ok(auth_header: str) -> tuple[bool, str]:
         return False, f"scope {claims.get('scope')!r} is not a2a:invoke"
     if not isinstance(claims.get("exp"), int) or claims["exp"] < time.time():
         return False, "expired"
+    jti = claims.get("jti")
+    if not isinstance(jti, str) or not jti:
+        return False, "missing jti"
+    with _SEEN_LOCK:
+        now_ = time.time()
+        for old in [j for j, exp in _SEEN_JTIS.items() if exp < now_]:
+            del _SEEN_JTIS[old]
+        if jti in _SEEN_JTIS:
+            return False, "replayed token"
+        _SEEN_JTIS[jti] = claims["exp"]
     return True, "verified"
+
+
+def test_hooks() -> bool:
+    """/_mock/calls (full task contents) and /_mock/reset are for the test stack only."""
+    return os.getenv("MOCK_TEST_HOOKS", "0") == "1"
 
 
 # ── HTTP ────────────────────────────────────────────────────────────────────
@@ -361,14 +391,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             return self._json(200, {"ok": True, "registered": STATE.registered.is_set(),
                                      "heartbeats": STATE.heartbeats, "busy": STATE.busy()})
-        if self.path == "/_mock/calls":
+        if self.path == "/_mock/calls" and test_hooks():
             with STATE.lock:
                 return self._json(200, list(STATE.calls))
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
         raw = self._body()
-        if self.path == "/_mock/reset":
+        if self.path == "/_mock/reset" and test_hooks():
             STATE.reset()
             return self._json(200, {"ok": True})
         if self.path not in ("/", "/a2a"):
@@ -462,39 +492,48 @@ def post(path: str, body: dict, headers: dict) -> tuple[int, dict | str]:
         return e.code, e.read().decode()[:300]
 
 
-def load_saved_token() -> str | None:
-    """The router answers 409 to a known node id, so a restarted node must reuse
-    its last token (heartbeats renew it, so the latest one is saved)."""
+def load_state() -> None:
+    """Restore the router token and the node's secret saved by an earlier run."""
     try:
         saved = json.load(open(STATE_FILE))
         if saved.get("nodeId") == NODE_ID and saved.get("routerUrl") == ROUTER_URL:
-            return saved["token"]
-    except (OSError, ValueError, KeyError, TypeError):
+            STATE.router_token, STATE.secret = saved.get("token"), saved.get("secret")
+    except (OSError, ValueError, TypeError):
         pass
-    return None
 
 
-def save_token(token: str) -> None:
+def save_state() -> None:
     if STATE_FILE:
-        with open(STATE_FILE, "w") as f:
-            json.dump({"nodeId": NODE_ID, "routerUrl": ROUTER_URL, "token": token}, f)
+        fd = os.open(STATE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"nodeId": NODE_ID, "routerUrl": ROUTER_URL,
+                       "token": STATE.router_token, "secret": STATE.secret}, f)
 
 
 def register() -> bool:
-    status, body = post("/nodes/register", {
-        "nodeId": NODE_ID, "hostUrl": PUBLIC_URL, "capabilities": CAPABILITIES,
-        "workspaceModes": WORKSPACE_MODES, "agentCard": agent_card(),
-    }, {"X-Registration-Token": REGISTRATION_TOKEN})
+    """Register, or re-register with the saved secret (after a restart, a lost token or a
+    new router key). The secret is handed out once, at the first registration."""
+    body = {"nodeId": NODE_ID, "hostUrl": PUBLIC_URL, "capabilities": CAPABILITIES,
+            "workspaceModes": WORKSPACE_MODES, "agentCard": agent_card()}
+    if STATE.secret:
+        body["secret"] = STATE.secret
+    status, answer = post("/nodes/register", body, {"X-Registration-Token": REGISTRATION_TOKEN})
     if status == 200:
-        STATE.router_token = body["token"]
-        save_token(body["token"])
-        log(f"registered with {ROUTER_URL} as {body['nodeId']}")
+        STATE.router_token = answer["token"]
+        STATE.secret = answer.get("secret") or STATE.secret
+        save_state()
+        log(f"{'re-registered' if 'secret' in body else 'registered'} with {ROUTER_URL} as {answer['nodeId']}")
         return True
+    if status == 401 and STATE.secret:
+        log("the saved secret is no longer valid (node deleted?); registering as a new node")
+        STATE.secret = None
+        save_state()
+        return register()
     if status == 409:
-        log("router already knows this node id, and there is no valid saved token for it "
-            "(router limitation: no re-registration). Reset with `docker compose down -v`.")
+        log("router already knows this node id and there is no saved secret for it. "
+            "An admin can delete the node, or reset with `docker compose down -v`.")
     else:
-        log(f"registration failed: HTTP {status} {body}")
+        log(f"registration failed: HTTP {status} {answer}")
     return False
 
 
@@ -505,7 +544,7 @@ def heartbeat() -> int:
         STATE.heartbeats += 1
         if isinstance(body, dict) and body.get("token"):   # the router renews the token on every heartbeat
             STATE.router_token = body["token"]
-            save_token(body["token"])
+            save_state()
     else:
         log(f"heartbeat rejected: HTTP {status} {body}")
     return status
@@ -514,7 +553,7 @@ def heartbeat() -> int:
 def register_loop() -> None:
     """Get a router token (saved one, or register), then heartbeat forever.
     If the router stops accepting the token (401) or forgot the node (404), register again."""
-    STATE.router_token = load_saved_token()
+    load_state()
     if STATE.router_token:
         log("reusing saved router token")
     delay = 1.0

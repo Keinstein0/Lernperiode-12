@@ -19,12 +19,23 @@ public sealed record RegisterNodeRequest(
     string HostUrl,
     string[] Capabilities,
     string[] WorkspaceModes,
-    JsonElement AgentCard);
+    JsonElement AgentCard,
+    string? Secret = null);
 
+/// <param name="Secret">The node's secret; the router hands it out only at the first registration.</param>
 public sealed record RegisterNodeResponse(
     string NodeId,
     string Token,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? Secret = null);
+
+/// <summary>What the wrapper keeps across restarts (STATE_FILE).</summary>
+public sealed record WrapperState(
+    string RouterUrl,
+    string NodeId,
+    string? Token,
+    DateTimeOffset? ExpiresAt,
+    string? Secret);
 
 public sealed record HeartbeatRequest(
     string NodeId,
@@ -55,5 +66,7 @@ public sealed record ErrorResponse(string Error);
 [JsonSerializable(typeof(HeartbeatResponse))]
 [JsonSerializable(typeof(HealthResponse))]
 [JsonSerializable(typeof(ErrorResponse))]
+[JsonSerializable(typeof(WrapperState))]
 [JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(string))]
 internal sealed partial class WrapperJsonContext : JsonSerializerContext;

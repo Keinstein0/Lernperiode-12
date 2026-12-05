@@ -74,6 +74,28 @@ public sealed class AuthService : IAuthService
         }
     }
 
+    public async Task<string> AuthorizeCallerAsync(string targetNodeId, string action, CancellationToken ct = default)
+    {
+        var callerToken = GetCallerTokenOrThrow();
+        var resp = await _http.PostAsJsonAsync(
+            "auth/permissions/check",
+            new PermissionCheckRequest(callerToken, targetNodeId, action),
+            ct);
+        resp.EnsureSuccessStatusCode();
+        var result = await resp.Content.ReadFromJsonAsync<PermissionCheckResponse>(ct);
+        if (result is not { Allowed: true })
+        {
+            throw new UnauthorizedAccessException($"Caller is not permitted to perform '{action}' on node '{targetNodeId}'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(result.CallerNodeId))
+        {
+            throw new UnauthorizedAccessException("The auth node did not identify the caller.");
+        }
+
+        return result.CallerNodeId;
+    }
+
     public async Task<IReadOnlyList<string>> FilterNodesAsync(string callerToken, IReadOnlyList<string> nodeIds, string action, CancellationToken ct = default)
     {
         var resp = await _http.PostAsJsonAsync(

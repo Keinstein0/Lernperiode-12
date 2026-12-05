@@ -33,6 +33,7 @@ public sealed class RouterLifecycleClient
     private DateTimeOffset? _tokenExpiresAt;
     private string _upstreamRpcPath = "/";
     private string? _agentCardJson;
+    private string? _secret;
     private int _inFlightRequests;
 
     public RouterLifecycleClient(
@@ -80,6 +81,85 @@ public sealed class RouterLifecycleClient
     }
 
     public int InFlightRequests => Volatile.Read(ref _inFlightRequests);
+
+    // Tasks the upstream reported as submitted/working, with when they were first seen. An async
+    // send returns at once, so in-flight requests alone would report Free while the agent works.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _openTasks = new(StringComparer.Ordinal);
+    private static readonly TimeSpan MaxTaskTracking = TimeSpan.FromHours(6);
+
+    public int OpenTaskCount => _openTasks.Count;
+
+    public bool IsBusy => InFlightRequests > 0 || OpenTaskCount > 0;
+
+    /// <summary>Called by the proxy for every task it sees in an upstream answer.</summary>
+    public void ObserveTask(string taskId, string? state)
+    {
+        if (IsRunningState(state)) _openTasks.TryAdd(taskId, DateTimeOffset.UtcNow);
+        else _openTasks.TryRemove(taskId, out _);
+    }
+
+    /// <summary>submitted/working (v0.3) or TASK_STATE_SUBMITTED/WORKING (v1.0) count as busy.</summary>
+    internal static bool IsRunningState(string? state)
+    {
+        var s = (state ?? "").Trim().ToLowerInvariant().Replace("task_state_", "").Replace('_', '-');
+        return s is "submitted" or "working";
+    }
+
+    /// <summary>Asks the upstream about every open task and forgets the ones that ended (or that it no longer knows).</summary>
+    public async Task RefreshOpenTasksAsync(CancellationToken ct = default)
+    {
+        foreach (var (taskId, since) in _openTasks)
+        {
+            if (DateTimeOffset.UtcNow - since > MaxTaskTracking)
+            {
+                _openTasks.TryRemove(taskId, out _);
+                continue;
+            }
+
+            string? state = null;
+            try
+            {
+                var idJson = JsonSerializer.Serialize(taskId, WrapperJsonContext.Default.String);
+                var body = "{\"jsonrpc\":\"2.0\",\"id\":\"busy-check\",\"method\":\"tasks/get\",\"params\":{\"id\":" + idJson + ",\"historyLength\":0}}";
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{_config.UpstreamA2AUrl}{UpstreamRpcPath}")
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                if (UpstreamAuth is { } auth) req.Headers.TryAddWithoutValidation(auth.Name, auth.Value);
+                using var resp = await _upstreamHttp.SendAsync(req, ct);
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                    if (doc.RootElement.TryGetProperty("result", out var result) &&
+                        result.TryGetProperty("status", out var status) &&
+                        status.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String)
+                    {
+                        state = st.GetString();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+            {
+                continue;   // upstream briefly unreachable: keep the task, ask again next heartbeat
+            }
+
+            ObserveTask(taskId, state);   // null (unknown task / error answer) -> forgotten
+        }
+    }
+
+    private (string Name, string Value)? UpstreamAuth
+    {
+        get
+        {
+            var raw = _config.UpstreamAuthHeader;
+            var idx = raw?.IndexOf(':') ?? -1;
+            return idx > 0 ? (raw![..idx].Trim(), raw[(idx + 1)..].Trim()) : null;
+        }
+    }
 
     public int IncrementInFlight() => Interlocked.Increment(ref _inFlightRequests);
 
@@ -151,14 +231,49 @@ public sealed class RouterLifecycleClient
         }
     }
 
+    /// <summary>
+    /// Registers with the router. A node that knows its secret (saved from its first registration)
+    /// re-registers under its id instead; if the secret is rejected (the node was deleted), it
+    /// registers as a new node.
+    /// </summary>
     public async Task<RegisterNodeResponse> RegisterAsync(JsonElement agentCard, CancellationToken ct = default)
     {
+        string? nodeId, secret;
+        lock (_stateLock)
+        {
+            nodeId = _nodeId ?? _config.NodeId;
+            secret = _secret;
+        }
+
+        if (nodeId is not null && secret is not null)
+        {
+            try
+            {
+                return await SendRegistrationAsync(agentCard, nodeId, secret, ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _logger.LogWarning("Router rejected the saved secret for node '{NodeId}' (deleted?); registering as a new node.", nodeId);
+                lock (_stateLock)
+                {
+                    _secret = null;
+                    _nodeId = null;
+                }
+            }
+        }
+
+        return await SendRegistrationAsync(agentCard, _config.NodeId, null, ct);
+    }
+
+    private async Task<RegisterNodeResponse> SendRegistrationAsync(JsonElement agentCard, string? nodeId, string? secret, CancellationToken ct)
+    {
         var payload = new RegisterNodeRequest(
-            _config.NodeId,
+            nodeId,
             _config.NodePublicUrl,
             _config.Capabilities,
             _config.WorkspaceModes,
-            agentCard);
+            agentCard,
+            secret);
 
         var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload, WrapperJsonContext.Default.RegisterNodeRequest);
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_config.RouterUrl}/nodes/register")
@@ -191,11 +306,13 @@ public sealed class RouterLifecycleClient
             _nodeId = result.NodeId;
             _currentToken = result.Token;
             _tokenExpiresAt = result.ExpiresAt;
+            _secret = result.Secret ?? secret;
         }
 
+        SaveState();
         _logger.LogInformation(
-            "Registered node '{NodeId}' with router {RouterUrl} (token expires {ExpiresAt:O})",
-            result.NodeId, _config.RouterUrl, result.ExpiresAt);
+            "{Action} node '{NodeId}' with router {RouterUrl} (token expires {ExpiresAt:O})",
+            secret is null ? "Registered" : "Re-registered", result.NodeId, _config.RouterUrl, result.ExpiresAt);
 
         return result;
     }
@@ -215,8 +332,13 @@ public sealed class RouterLifecycleClient
             return HeartbeatOutcome.TransientError;
         }
 
+        if (OpenTaskCount > 0)
+        {
+            await RefreshOpenTasksAsync(ct);
+        }
+
         // Matches newrouter.models.NodeStatus: 0 = Free, 1 = Busy
-        var status = InFlightRequests > 0 ? 1 : 0;
+        var status = IsBusy ? 1 : 0;
         var payload = new HeartbeatRequest(nodeId, status);
         var bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload, WrapperJsonContext.Default.HeartbeatRequest);
 
@@ -257,6 +379,8 @@ public sealed class RouterLifecycleClient
                     _currentToken = hb.Token;
                     _tokenExpiresAt = hb.ExpiresAt;
                 }
+
+                SaveState();
             }
 
             return HeartbeatOutcome.Ok;
@@ -272,11 +396,108 @@ public sealed class RouterLifecycleClient
         }
     }
 
+    /// <summary>The router no longer accepts this node's token: stop serving (503) until re-registered.</summary>
+    public void MarkUnregistered()
+    {
+        lock (_stateLock) _currentToken = null;
+    }
+
+    /// <summary>Registers again with the agent card found at start (with the secret, see <see cref="RegisterAsync"/>).</summary>
+    public async Task ReRegisterAsync(CancellationToken ct = default)
+    {
+        var cardJson = CachedAgentCardJson ?? throw new InvalidOperationException("No agent card yet; InitializeAsync has not run.");
+        using var doc = JsonDocument.Parse(cardJson);
+        await RegisterAsync(doc.RootElement.Clone(), ct);
+    }
+
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         var card = await ProbeUpstreamAgentCardAsync(ct);
         await _jwksVerifier.RefreshAsync(ct);
+
+        // After a restart: carry on with the saved token if the router still accepts it.
+        if (LoadState() && CurrentToken is not null)
+        {
+            var outcome = await SendHeartbeatOnceAsync(ct);
+            if (outcome is HeartbeatOutcome.Ok or HeartbeatOutcome.TransientError)
+            {
+                _logger.LogInformation("Resumed node '{NodeId}' with the saved router token.", NodeId);
+                return;
+            }
+
+            lock (_stateLock) _currentToken = null;   // 401/404: re-register (with the secret)
+        }
+
         await RegisterAsync(card, ct);
+    }
+
+    /// <summary>
+    /// Restores node id, token and secret from STATE_FILE when they belong to this router and node.
+    /// Without a configured NODE_ID, the id the router assigned earlier is reused, so a restart
+    /// doesn't leave an orphaned node behind.
+    /// </summary>
+    internal bool LoadState()
+    {
+        if (_config.StateFile is null || !File.Exists(_config.StateFile)) return false;
+        try
+        {
+            var state = JsonSerializer.Deserialize(File.ReadAllBytes(_config.StateFile), WrapperJsonContext.Default.WrapperState);
+            if (state is null ||
+                !string.Equals(state.RouterUrl, _config.RouterUrl, StringComparison.Ordinal) ||
+                (_config.NodeId is not null && !string.Equals(state.NodeId, _config.NodeId, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            lock (_stateLock)
+            {
+                _nodeId = state.NodeId;
+                _currentToken = state.Token;
+                _tokenExpiresAt = state.ExpiresAt;
+                _secret = state.Secret;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Ignoring unreadable state file {StateFile}.", _config.StateFile);
+            return false;
+        }
+    }
+
+    private void SaveState()
+    {
+        if (_config.StateFile is null) return;
+        WrapperState state;
+        lock (_stateLock)
+        {
+            if (_nodeId is null) return;
+            state = new WrapperState(_config.RouterUrl, _nodeId, _currentToken, _tokenExpiresAt, _secret);
+        }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(_config.StateFile));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var tmp = _config.StateFile + ".tmp";
+            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;   // holds the secret
+            }
+
+            using (var fs = new FileStream(tmp, options))
+            {
+                JsonSerializer.Serialize(fs, state, WrapperJsonContext.Default.WrapperState);
+            }
+
+            File.Move(tmp, _config.StateFile, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not write state file {StateFile}; a restart will need a new registration.", _config.StateFile);
+        }
     }
 
     internal static string ResolveUpstreamRpcPath(JsonElement agentCard, string? explicitOverride)
@@ -545,32 +766,101 @@ public sealed class RouterLifecycleClient
 
 public sealed class RouterLifecycleHostedService : BackgroundService
 {
+    /// <summary>Worth retrying: no answer at all, a 5xx/408/429, or an upstream that isn't ready yet.</summary>
+    internal static bool IsTransient(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: null } => true,
+        HttpRequestException { StatusCode: { } code } => (int)code >= 500 || code is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests,
+        TimeoutException or TaskCanceledException or IOException => true,
+        _ => false
+    };
+
     private readonly RouterLifecycleClient _lifecycle;
     private readonly WrapperConfig _config;
     private readonly ILogger<RouterLifecycleHostedService> _logger;
 
+    private readonly IHostApplicationLifetime _lifetime;
+
     public RouterLifecycleHostedService(
         RouterLifecycleClient lifecycle,
         WrapperConfig config,
-        ILogger<RouterLifecycleHostedService> logger)
+        ILogger<RouterLifecycleHostedService> logger,
+        IHostApplicationLifetime lifetime)
     {
         _lifecycle = lifecycle;
         _config = config;
         _logger = logger;
+        _lifetime = lifetime;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await _lifecycle.InitializeAsync(stoppingToken);
+        // The router (or the upstream agent) may not be up yet: retry with backoff. Only a
+        // configuration problem the router answers with (wrong registration token, refused
+        // hostUrl, node id taken) stops the wrapper.
+        var delay = _config.StartRetryDelay;
+        while (true)
+        {
+            try
+            {
+                await _lifecycle.InitializeAsync(stoppingToken);
+                break;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                _logger.LogWarning("Start failed ({Reason}); retrying in {Delay:0.#} s.", ex.Message, delay.TotalSeconds);
+                await Task.Delay(delay, stoppingToken);
+                delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "Could not register with the router; stopping.");
+                Environment.ExitCode = 1;
+                _lifetime.StopApplication();
+                return;
+            }
+        }
 
         using var timer = new PeriodicTimer(_config.HeartbeatInterval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            var outcome = await _lifecycle.SendHeartbeatOnceAsync(stoppingToken);
-            if (outcome == HeartbeatOutcome.NotFound)
+            if (_lifecycle.IsRegistered)
             {
-                _logger.LogWarning("Stopping heartbeat loop because node was evicted by router.");
-                break;
+                var outcome = await _lifecycle.SendHeartbeatOnceAsync(stoppingToken);
+                if (outcome is not (HeartbeatOutcome.NotFound or HeartbeatOutcome.Unauthorized))
+                {
+                    continue;
+                }
+
+                // 401: the router no longer accepts the token (new router key, token replaced).
+                // 404: the router forgot the node (evicted, router database lost).
+                // Either way: stop serving, and register again with the secret.
+                _logger.LogWarning("Router answered {Outcome} to the heartbeat; re-registering.", outcome);
+                _lifecycle.MarkUnregistered();
+            }
+
+            try
+            {
+                await _lifecycle.ReRegisterAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (IsTransient(ex))
+            {
+                _logger.LogWarning("Re-registration failed ({Reason}); retrying with the next heartbeat.", ex.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "The router refused the re-registration; stopping.");
+                Environment.ExitCode = 1;
+                _lifetime.StopApplication();
+                return;
             }
         }
     }

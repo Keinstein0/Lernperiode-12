@@ -20,7 +20,8 @@ def free_port() -> int:
 
 
 ROUTER_PORT, NODE_PORT = free_port(), free_port()
-os.environ.update(ROUTER_URL=f"http://127.0.0.1:{ROUTER_PORT}", REGISTRATION_TOKEN="reg-secret",
+STATE_PATH = os.path.join(__import__("tempfile").mkdtemp(), "registration.json")
+os.environ.update(ROUTER_URL=f"http://127.0.0.1:{ROUTER_PORT}", REGISTRATION_TOKEN="reg-secret", STATE_FILE=STATE_PATH, MOCK_TEST_HOOKS="1",
                   NODE_ID="unit-node", PORT=str(NODE_PORT),
                   TASK_STEP_SECONDS="0.05", HEARTBEAT_SECONDS="0.1", REGISTER="0",
                   NODE_DESCRIPTION="writes python code", NODE_SKILLS="code review;refactoring")
@@ -87,12 +88,27 @@ class FakeRouter(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         ROUTER_SEEN.append((self.path, dict(self.headers), body))
+        if self.path == "/nodes/register":
+            if body.get("secret") not in (None, "sk_unit"):
+                return self._send_status(401)
+            answer = {"nodeId": body.get("nodeId"), "token": "re-token" if body.get("secret") else "router-token",
+                      "expiresAt": "2099-01-01T00:00:00Z"}
+            if not body.get("secret"):
+                answer["secret"] = "sk_unit"           # only on the first registration
+            return self._send(answer)
+        if ROUTER_MODE["reject_heartbeats"]:          # e.g. the router got a new signing key
+            ROUTER_MODE["reject_heartbeats"] -= 1
+            return self._send_status(401)
         n = sum(p == "/nodes/heartbeat" for p, _, _ in ROUTER_SEEN)
-        self._send({"nodeId": body.get("nodeId"), "token": "router-token", "expiresAt": "2099-01-01T00:00:00Z"}
-                   if self.path == "/nodes/register" else
-                   {"ok": True, "lastSeen": "2099-01-01T00:00:00Z", "token": f"renewed-{n}"})
+        self._send({"ok": True, "lastSeen": "2099-01-01T00:00:00Z", "token": f"renewed-{n}"})
+
+    def _send_status(self, code):
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
 
+ROUTER_MODE = {"reject_heartbeats": 0}
 ROUTER = ThreadingHTTPServer(("127.0.0.1", ROUTER_PORT), FakeRouter)
 
 
@@ -256,6 +272,34 @@ class NodeTests(unittest.TestCase):
             self.assertEqual(status, 401, name)
         self.assertEqual(rpc("tasks/get", {"id": "x"})[0], 200)
 
+    def test_test_hooks_are_off_by_default(self):
+        os.environ["MOCK_TEST_HOOKS"] = "0"
+        try:
+            self.assertEqual(call("GET", "/_mock/calls")[0], 404)
+            self.assertEqual(call("POST", "/_mock/reset", {})[0], 404)
+        finally:
+            os.environ["MOCK_TEST_HOOKS"] = "1"
+        self.assertEqual(call("GET", "/_mock/calls")[0], 200)
+
+    def test_a_caller_cannot_choose_a_task_id(self):
+        status, j = rpc("message/send", message("hi", taskId="my-own-id"))
+        self.assertEqual(j["error"]["code"], -32001)                       # unknown task, not created
+
+    def test_a_running_task_can_be_continued_a_finished_one_not(self):
+        tid = rpc("message/send", message("slow job"))[1]["result"]["id"]
+        cont = rpc("message/send", message("more input", taskId=tid))[1]["result"]
+        self.assertEqual(cont["id"], tid)
+        self.assertEqual(len(cont["history"]), 2)
+        rpc("tasks/cancel", {"id": tid})
+        self.assertEqual(rpc("message/send", message("again", taskId=tid))[1]["error"]["code"], -32002)
+
+    def test_a_token_works_once(self):
+        tok = router_token()
+        self.assertEqual(rpc("tasks/get", {"id": "x"}, token=tok)[0], 200)
+        status, j = rpc("tasks/get", {"id": "x"}, token=tok)
+        self.assertEqual(status, 401)
+        self.assertIn("replayed", j["error"]["message"])
+
     def test_tampered_token_is_rejected(self):
         h, p, sig = router_token().split(".")
         claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
@@ -283,22 +327,42 @@ class NodeTests(unittest.TestCase):
 class RegistrationTests(unittest.TestCase):
     def test_registers_then_heartbeats_with_numeric_status(self):
         threading.Thread(target=node.register_loop, daemon=True).start()
-        end = time.monotonic() + 5
-        while time.monotonic() < end and sum(p == "/nodes/heartbeat" for p, _, _ in ROUTER_SEEN) < 3:
-            time.sleep(0.05)
+        wait_for(lambda: sum(p == "/nodes/heartbeat" for p, _, _ in ROUTER_SEEN) >= 3)
 
         path, headers, body = ROUTER_SEEN[0]
         self.assertEqual(path, "/nodes/register")
         self.assertEqual(headers["X-Registration-Token"], "reg-secret")
         self.assertEqual(body["nodeId"], "unit-node")
+        self.assertNotIn("secret", body)
         self.assertIn("supportedInterfaces", body["agentCard"])
 
         beats = [(h, b) for p, h, b in ROUTER_SEEN if p == "/nodes/heartbeat"]
-        self.assertGreaterEqual(len(beats), 2)
         self.assertGreaterEqual(len(beats), 3)
         self.assertEqual(beats[0][0]["Authorization"], "Bearer router-token")
         self.assertEqual(beats[1][0]["Authorization"], "Bearer renewed-1")   # uses the renewed token
         self.assertIn(beats[0][1]["status"], (0, 1))   # router only accepts numbers
+
+        # the secret and the latest token are kept, readable only by the node's user
+        saved = json.load(open(STATE_PATH))
+        self.assertEqual(saved["secret"], "sk_unit")
+        self.assertTrue(saved["token"].startswith("renewed-"))
+        self.assertEqual(os.stat(STATE_PATH).st_mode & 0o777, 0o600)
+
+        # the router stops accepting the token (new signing key): the node re-registers with its secret
+        ROUTER_MODE["reject_heartbeats"] = 1
+        wait_for(lambda: any(p == "/nodes/register" and b.get("secret") for p, _, b in ROUTER_SEEN))
+        wait_for(lambda: any(h.get("Authorization") == "Bearer re-token" for p, h, _ in ROUTER_SEEN if p == "/nodes/heartbeat"))
+        rereg = [b for p, _, b in ROUTER_SEEN if p == "/nodes/register"][-1]
+        self.assertEqual((rereg["nodeId"], rereg["secret"]), ("unit-node", "sk_unit"))
+
+
+def wait_for(cond, timeout=5):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return
+        time.sleep(0.05)
+    raise AssertionError("condition not met in time")
 
 
 if __name__ == "__main__":

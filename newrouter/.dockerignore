@@ -2,7 +2,11 @@ bin/
 obj/
 .vs/
 *.user
-data/
+.env
+# runtime files only: data/ itself holds source (data/RouterDb.cs)
+data/*.db
+data/*.db-*
+data/*.pem
 *.db
 *.db-wal
 *.db-shm

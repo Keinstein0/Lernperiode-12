@@ -12,7 +12,7 @@
 
 | Service | Code | What it is |
 |---|---|---|
-| `router` | [`newrouter/`](newrouter) | The MCP server for clients and the A2A proxy to nodes. Unchanged; built via [`docker/router.Dockerfile`](docker/router.Dockerfile) (see the known issues below) |
+| `router` | [`newrouter/`](newrouter) | The MCP server for clients and the A2A proxy to nodes. Built from [`newrouter/Dockerfile`](newrouter/Dockerfile) |
 | `auth-node` | [`auth_node/`](auth_node) | Identities, tokens and permissions. Speaks the router's contract |
 | `auth-bootstrap` | same image | One-shot step that creates the first admin and puts its secret in the `admin-secret` volume |
 | `mock-coder`, `mock-writer` | [`mock-a2a-node/`](mock-a2a-node) | Simulated worker nodes with different agent cards. A test double for the router; real agents go behind [`node_wrapper/`](node_wrapper) |
@@ -39,19 +39,80 @@ The router makes its own ES256 signing key on first start and keeps it in the
 
 After changing `.env`, run `down -v`, because the existing tokens and identities no longer match.
 
+**Upgrading a stack created before the router ran as non-root:** its `router-data` volume still
+holds root-owned files. Hand them to the router's user once (or start fresh with `down -v`):
+
+```powershell
+docker compose -f docker-compose.v2.yml stop router
+docker compose -f docker-compose.v2.yml run --rm --no-deps --user root --entrypoint chown router -R app:app /data
+docker compose -f docker-compose.v2.yml start router
+```
+
 **Calling the router yourself:** it has no login route yet, so get a token with
 `docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py`.
 More options are in [`integration_tests/README.md`](integration_tests/README.md).
+
+## Router security settings
+
+Settings under `Registry:` / `RouterAuth:` / `A2A:` / `Mcp:` in `newrouter/appsettings.json`, or as environment
+variables (`Registry__AllowLoopbackHosts=true`).
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AuthNode:ServiceToken` | **required** | The router's key for the auth node (the auth node's `AUTH_ROUTER_KEY`). The router refuses to start without it |
+| `RouterAuth:RegistrationToken` | **required** | Nodes send it as `X-Registration-Token` to register (compared in constant time). The router refuses to start without it |
+| `RouterAuth:AllowOpenRegistration` | `false` | Run without a registration token, letting anyone register nodes. Only on purpose |
+
+`newrouter/appsettings.json` holds no secrets. The public development values
+(`dev-router-service-token`, `dev-registration-token`) live in `appsettings.Development.json`,
+which only loads with `ASPNETCORE_ENVIRONMENT=Development`; outside Development the router
+refuses to start with them. `newrouter/docker-compose.yml` reads both from `newrouter/.env`
+(gitignored): `AUTH_ROUTER_KEY` and `ROUTER_REGISTRATION_TOKEN`.
+| `Registry:AllowLoopbackHosts` | `false` | Node `hostUrl`s may not point at loopback (`127.0.0.0/8`, `::1`, `localhost`). Turn on for local development without Docker |
+| `Registry:AllowedHostSchemes` | `http,https` | Allowed `hostUrl` schemes |
+| `Registry:MaxRegistrationBytes` | `262144` (256 KiB) | Largest registration (agent card and all); bigger ones get `413` |
+| `Mcp:AllowedOrigins` | *(none)* | Comma-separated origins allowed to call `/mcp` from a browser (e.g. the frontend, `https://unisk.example`). A request with any other `Origin` header gets `403`; requests without one (CLI tools, Postman, services) are unaffected |
+| `A2A:TimeoutSeconds` | `60` | How long the router waits for a node's answer |
+| `A2A:MaxResponseBytes` | `4194304` (4 MiB) | Largest node answer the router accepts; bigger ones fail the call |
+
+Task calls (`send_task`, `get_task`, `cancel_task`, …) to a node that is `Offline` or hasn't
+heartbeated within `Registry:HeartbeatTimeoutSeconds` fail at once, without calling it.
+
+A node's `hostUrl` is checked at registration (`400` if refused) and again when the router
+connects, on the resolved address. Link-local (incl. cloud metadata `169.254.169.254`),
+unspecified and multicast addresses are always refused. Private ranges stay allowed, because
+nodes normally live there. So keep services that nodes must not reach (the auth node, databases)
+on a network the router can reach but nodes can't name. The router also only passes on a
+JSON-RPC answer to its own request (matching `id`), so another internal service's responses
+can't be read through it.
+
+**Use TLS between hosts.** The compose stack talks plain HTTP inside one Docker network, which is
+fine there. Across a LAN or the internet, put the router behind TLS (a reverse proxy, or Kestrel
+with a certificate) and give nodes `https://` host URLs; `Registry:AllowedHostSchemes=https` then
+refuses plain-HTTP nodes. Heartbeat tokens, invoke tokens and the node secret otherwise cross the
+network readable. Nodes (the wrapper and the mock node) accept each invoke token once (by `jti`),
+so a token captured on the wire can't be replayed, but the request it carried can still be read.
+
+The registration token is shared by all nodes: whoever has it can register any number of nodes
+under any free id. New nodes start with no permissions, so they can't be reached until an admin
+grants access, but treat the token like a password and rotate it if a node operator leaves.
+
+**Node tokens rotate.** Each heartbeat answer carries a new token, which replaces the one just
+used: the router stores the current token's `jti` per node, so any older token (and any token
+from before a re-registration) gets `401`. A leaked token works only until the real node's next
+heartbeat; whichever side then holds the stale token gets `401`, and the real node re-registers
+with its secret, which ends the thief's chain. A node must therefore always use the token from
+the latest heartbeat answer (the mock node and the wrapper do).
 
 ## Tests
 
 | What | Where | Command | Result today |
 |---|---|---|---|
-| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 43 passed |
+| Router (unit + mocked auth) | `newrouter.Tests/` | `dotnet test newrouter.Tests` | 111 passed |
 | Auth node (in-process, real SQLite) | `auth_node/tests/AuthNode.Tests/` | `dotnet test auth_node/tests/AuthNode.Tests` | 60 passed |
 | Auth node, black-box over HTTP (native AOT binary) | `auth_node/tests/blackbox/` | see [`auth_node/README.md`](auth_node/README.md) | 109/109 |
-| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 17 passed |
-| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 27 passed, 8 xfailed |
+| Mock A2A node | `mock-a2a-node/test_node.py` | `cd mock-a2a-node; python -m unittest test_node.py` | 21 passed |
+| **Interaction** (everything together) | `integration_tests/` | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | 40 passed, 6 xfailed |
 
 The router's own tests replace the Auth node with mocks, so they can't catch
 contract problems between the two. The interaction tests can, and
@@ -72,31 +133,20 @@ command for Docker. Details are in [`auth_node/README.md`](auth_node/README.md).
 
 ## Known router issues
 
-All of these were found while building this stack. The router wasn't changed;
-issues 1–8 each have a strict `xfail` test in
-[`integration_tests/test_known_router_issues.py`](integration_tests/test_known_router_issues.py).
+These are still open. The ones marked *(xfail)* have a strict `xfail` test in
+[`integration_tests/test_known_router_issues.py`](integration_tests/test_known_router_issues.py),
+which starts failing once the issue is fixed. Fixed issues are listed in the changelog of the
+bug and security review.
 
-1. **Streaming tools crash.** `send_task_stream` and `subscribe_task` return
+1. *(xfail)* **Streaming tools crash.** `send_task_stream` and `subscribe_task` return
    `IAsyncEnumerable<string>`, which the MCP SDK can't serialize (`NotSupportedException`).
-2. **Old A2A method names.** `A2AProxyService` sends A2A v0.3 names (`message/send`, `tasks/get`, …).
+2. *(xfail)* **Old A2A method names.** `A2AProxyService` sends A2A v0.3 names (`message/send`, `tasks/get`, …).
    A2A v1.0 renamed them (`SendMessage`, `GetTask`, …).
-3. **Extended agent cards never parse.** `GetExtendedAgentCardAsync` uses `Deserialize<AgentCard>()`
+3. *(xfail)* **Extended agent cards never parse.** `GetExtendedAgentCardAsync` uses `Deserialize<AgentCard>()`
    with default (case-sensitive) JSON options, so any camelCase card fails.
-4. **Nodes can't log in.** Registration drops the Auth node's one-time secret, so a node
-   registered through the router can never get a token of its own.
-5. **Text heartbeat statuses are rejected.** `"free"` / `"busy"` get `400`; only `0` / `1`
+4. *(xfail)* **Text heartbeat statuses are rejected.** `"free"` / `"busy"` get `400`; only `0` / `1`
    work (there's no `JsonStringEnumConverter`).
-6. **All tool errors look the same.** Every error reaches the client as "An error occurred
+5. *(xfail)* **All tool errors look the same.** Every error reaches the client as "An error occurred
    invoking '…'", because plain exceptions are hidden by the MCP SDK.
-7. **Tasks aren't private.** `get_task` / `cancel_task` don't check who created a task
-   (`caller_node_id` is never written).
-8. **No way back after an outage.** Heartbeats renew a node's token now, but a node whose
-   token expired while it was offline can't re-register (`409`). The compose file uses a
-   24 h token lifetime, and the mock nodes save their latest token, to work around it.
-9. **The router's Docker image can't build.** `newrouter/.dockerignore` excludes `data/`, which
-   also drops `newrouter/data/RouterDb.cs`. Ignoring `data/*.db*` instead of `data/` fixes it;
-   then `docker/router.Dockerfile` can be deleted and compose can point at `./newrouter`.
-10. **Secrets are committed.** The dev service token and registration token sit in
-    `newrouter/appsettings.json` and `newrouter/docker-compose.yml`. This stack overrides both from `.env`.
-11. **Clients can't log in through the router.** There's no login route, so clients can only
-    get tokens from the Auth node directly (see `get_token.py`).
+6. **Clients can't log in through the router.** There's no login route, so clients can only
+   get tokens from the Auth node directly (see `get_token.py`).

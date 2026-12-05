@@ -172,6 +172,15 @@ public sealed class A2AProxyHandler
                     await ctx.Response.Body.FlushAsync(ctx.RequestAborted);
                 }
             }
+            else if (IsJson(upstreamResp) && upstreamResp.Content.Headers.ContentLength is null or <= MaxInspectedBytes)
+            {
+                // Small JSON answers are read whole, to note the tasks they report (busy tracking).
+                using var buffer = new MemoryStream();
+                await upstreamStream.CopyToAsync(buffer, ctx.RequestAborted);
+                ObserveTasks(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+                buffer.Position = 0;
+                await buffer.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
+            }
             else
             {
                 await upstreamStream.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
@@ -180,6 +189,35 @@ public sealed class A2AProxyHandler
         finally
         {
             _lifecycle.DecrementInFlight();
+        }
+    }
+
+    private const long MaxInspectedBytes = 4 * 1024 * 1024;
+
+    private static bool IsJson(HttpResponseMessage resp) =>
+        resp.Content.Headers.ContentType?.MediaType is { } mt &&
+        (mt.Equals("application/json", StringComparison.OrdinalIgnoreCase) || mt.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Notes a task in a JSON-RPC answer ({"result":{"id","status":{"state"}}}) for busy tracking.</summary>
+    private void ObserveTasks(ReadOnlySpan<byte> json)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(json);
+            using var doc = JsonDocument.ParseValue(ref reader);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("result", out var result) &&
+                result.ValueKind == JsonValueKind.Object &&
+                result.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String &&
+                result.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.Object &&
+                status.TryGetProperty("state", out var state) && state.ValueKind == JsonValueKind.String)
+            {
+                _lifecycle.ObserveTask(id.GetString()!, state.GetString());
+            }
+        }
+        catch (JsonException)
+        {
+            // not JSON after all: nothing to note
         }
     }
 

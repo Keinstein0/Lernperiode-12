@@ -133,3 +133,13 @@ def test_router_publishes_every_tool_from_the_spec(stack: Stack, admin: str):
     assert {"get_nodes", "get_node", "get_extended_agent_card", "send_task", "send_task_stream", "get_task",
             "subscribe_task", "cancel_task", "admin_list_nodes", "admin_get_node", "admin_update_node_permissions",
             "admin_promote_node", "admin_delete_node"} <= tools
+
+
+def test_mcp_refuses_browser_requests_from_unlisted_origins(stack: Stack):
+    """DNS-rebinding protection (MCP Streamable HTTP): an Origin header must be in Mcp:AllowedOrigins."""
+    from conftest import MCP_URL, http
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    accept = {"Accept": "application/json, text/event-stream"}
+    assert http("POST", MCP_URL, init, {**accept, "Origin": "https://evil.example", "Host": "evil.example"})[0] == 403
+    assert http("POST", MCP_URL, init, accept)[0] == 200          # no Origin: not a browser

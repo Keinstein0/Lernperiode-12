@@ -61,13 +61,16 @@ flowchart LR
 ```
 
 ### Security & Isolation Invariants
-1. **Isolated Auth Node:** `auth_node` never exposes ports to clients or workers; only `newrouter` talks to it using `X-Router-Key`.
+1. **Isolated Auth Node:** `auth_node` never exposes ports to clients or workers; only `newrouter` talks to it, with `Authorization: Bearer <AUTH_ROUTER_KEY>` (the router's `AuthNode:ServiceToken`).
 2. **Asymmetric Router Signing (`ES256`):** `newrouter` holds an ECDSA P-256 private key (persisted to `RouterAuth:PrivateKeyPath` or `<Database:Path>.signing.pem`) and publishes only the public key at `GET /.well-known/jwks.json`. Workers verify Router signatures locally without any shared master secret.
 3. **Strict Token Scoping (No Cross-Node Replay):**
-   - **Heartbeat JWT (`Node → Router`):** `sub = <node_id>`, `aud = uniskv2-router`, `scope = node:heartbeat` (60m default, rotated automatically on every `200` heartbeat). Rejected by every node's A2A endpoint.
-   - **Invoke JWT (`Router → Node`):** `sub = router`, `aud = <target_node_id>`, `scope = a2a:invoke` (60s TTL). A token minted for `node-a` is rejected with `401` if replayed against `node-b`.
+   - **Heartbeat JWT (`Node → Router`):** `sub = <node_id>`, `aud = uniskv2-router`, `scope = node:heartbeat` (60m default, rotated on every `200` heartbeat: the router stores the current token's `jti` per node, so the renewed token replaces the one sent and older ones get `401`). Rejected by every node's A2A endpoint.
+   - **Invoke JWT (`Router → Node`):** `sub = router`, `aud = <target_node_id>`, `scope = a2a:invoke` (60s TTL). A token minted for `node-a` is rejected with `401` if replayed against `node-b`, and nodes accept each token once (by `jti`).
 4. **Header Hygiene:** `node_wrapper` strips the Router's `Authorization` header before forwarding to the native A2A server (and optionally injects `UPSTREAM_AUTH_HEADER` if the upstream agent needs its own key).
-5. **Immediate Eviction:** If an admin deletes/evicts a node in `newrouter`, its next `POST /nodes/heartbeat` returns `404` and token renewal stops immediately.
+5. **Immediate Eviction & Recovery:** If an admin deletes/evicts a node in `newrouter`, its next `POST /nodes/heartbeat` returns `404` and token renewal stops immediately. `node_wrapper` then stops serving (`503`) and re-registers with the node's secret (handed out once, at the first registration); a deleted node's secret is rejected, so it can only come back as a new node with no permissions. The same secret lets a node recover after a router key change or a lost router database.
+6. **Tasks Belong to Their Caller:** task routes record the calling node and are never overwritten; `get_task` / `subscribe_task` / `cancel_task` only resolve the caller's own tasks, and neither a caller (`message.taskId`) nor a node (answering with someone else's id) can take over a task.
+7. **Node URLs & Answers:** `hostUrl` must be http(s) and not loopback / link-local / cloud metadata (checked at registration and again at connect time); the router only relays a JSON-RPC answer to its own request, at most 4 MiB within 60 s, and refuses offline nodes up front.
+8. **Fail-Closed Configuration:** the router refuses to start without `RouterAuth:RegistrationToken` and `AuthNode:ServiceToken`, or with the repository's `dev-…` values outside Development; it runs as a non-root user; `/mcp` refuses browser `Origin`s not listed in `Mcp:AllowedOrigins`. Settings: [STACK.md](STACK.md#router-security-settings).
 
 ---
 
@@ -91,13 +94,14 @@ sequenceDiagram
     W->>R: POST /nodes/register (X-Registration-Token, AgentCard)
     R->>A: POST /auth/nodes (create identity, 0 grants)
     R->>R: Embed AgentCard & store in SQLite
-    R-->>W: { nodeId, token (node:heartbeat), expiresAt }
+    R-->>W: { nodeId, token (node:heartbeat), expiresAt, secret (first registration only) }
+    W->>W: Save nodeId, token & secret to STATE_FILE (mode 600)
 
     Note over W,R: 2. Liveness & Sliding Token Renewal
     loop Every HEARTBEAT_INTERVAL_SECONDS
-        W->>R: POST /nodes/heartbeat (Bearer heartbeat-jwt, Free/Busy)
+        W->>R: POST /nodes/heartbeat (Bearer heartbeat-jwt, Free/Busy incl. open async tasks)
         R-->>W: { ok: true, lastSeen, token (renewed), expiresAt }
-        W->>W: Atomically swap stored heartbeat token
+        W->>W: Atomically swap stored heartbeat token (the old one is now revoked)
     end
 
     Note over C,N: 3. Discovery & Task Execution
@@ -112,7 +116,7 @@ sequenceDiagram
     W->>N: Strip Router auth, forward to detected RPC path (/ or /a2a)
     N-->>W: JSON-RPC Task/Message or live SSE stream
     W-->>R: Forward response (unbuffered SSE flush)
-    R->>R: Record taskId → node_id in SQLite
+    R->>R: Record taskId → node_id + calling node in SQLite (never overwritten)
     R-->>C: Return Task / stream SSE chunks
 ```
 
@@ -189,4 +193,7 @@ services:
 |---|---|---|
 | **Full .NET Solution** (`newrouter.Tests` + `NodeWrapper.Tests`) | `dotnet test Lernperiode-12.sln` | Router token crypto & JWKS, SQLite registry/routing persistence, MCP tools, wrapper JWKS/lifecycle/SSE/supervisor unit tests, and **live Kestrel Router-POV E2E tests** (root `/` & `/a2a` mock servers, cross-node token rejection, 2s TTL token renewal, eviction). |
 | **Docker Blackbox E2E** (real third-party image) | `./node_wrapper/tests/blackbox/run_e2e.py` | Builds `unisk-wrapper`, wraps `ghcr.io/inference-gateway/mock-agent:latest` via `node_builder/unisk-wrap.sh`, boots Compose (`newrouter` + wrapped `mock-agent`), confirms `401` on direct unauthenticated calls, and runs real MCP `get_nodes` + `send_task` end-to-end. |
-| **Auth Node** | `cd auth_node && dotnet test` | 50 integration tests + stdlib Python blackbox spec test (see [auth_node/README.md](auth_node/README.md)). |
+| **Auth Node** | `cd auth_node && dotnet test` | 60 integration tests (incl. the router contract) + 109-check stdlib Python blackbox spec test (see [auth_node/README.md](auth_node/README.md)). |
+| **Interaction** (router + auth node + mock nodes) | `docker compose -f docker-compose.v2.yml --profile test run --rm tests` | Task ownership, re-registration, token rotation, SSRF and size limits, Origin checks, and the still-open known router issues as strict `xfail`s (see [STACK.md](STACK.md)). |
+| **Mock A2A node** | `cd mock-a2a-node && python -m unittest test_node.py` | The test double: JWT checks incl. replay, re-registration with its secret, task lifecycle. |
+| **Node builder** | `bash node_builder/tests/wrap_script_test.sh` | `unisk-wrap.sh` option validation and quoting (fake `docker`). |

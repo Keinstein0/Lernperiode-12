@@ -161,4 +161,67 @@ public class NodeRegistryServiceTests : IDisposable
         Assert.Equal(original.LastSeen, fetched.LastSeen);
         Assert.Equal(original.Embedding, fetched.Embedding);
     }
+
+    [Fact]
+    public void RotateHeartbeat_OnlyTheCurrentTokenWorks_AndEachUseReplacesIt()
+    {
+        var reg = CreateRegistry();
+        reg.UpsertNode(MakeNode("b2-1"));
+        reg.SetTokenJti("b2-1", "jti-1");
+
+        Assert.Equal(HeartbeatResult.Ok, reg.RotateHeartbeat("b2-1", NodeStatus.Busy, "jti-1", "jti-2", out var node));
+        Assert.Equal(NodeStatus.Busy, node!.Status);
+        Assert.Equal(HeartbeatResult.StaleToken, reg.RotateHeartbeat("b2-1", null, "jti-1", "jti-3", out _));   // replayed
+        Assert.Equal(HeartbeatResult.Ok, reg.RotateHeartbeat("b2-1", null, "jti-2", "jti-3", out _));
+        Assert.Equal(HeartbeatResult.NotFound, reg.RotateHeartbeat("missing", null, "x", "y", out _));
+    }
+
+    [Fact]
+    public void RotateHeartbeat_NodeWithoutARecordedToken_AcceptsAnyValidOneOnce()
+    {
+        // rows written before token rotation existed have token_jti = NULL
+        var reg = CreateRegistry();
+        reg.UpsertNode(MakeNode("b2-old"));
+
+        Assert.Equal(HeartbeatResult.Ok, reg.RotateHeartbeat("b2-old", null, "whatever", "jti-new", out _));
+        Assert.Equal(HeartbeatResult.StaleToken, reg.RotateHeartbeat("b2-old", null, "whatever", "jti-x", out _));
+    }
+
+    [Fact]
+    public void OldDatabase_GetsTheTokenColumnOnStart()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"old-router-{Guid.NewGuid():N}.db");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=false"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE nodes (node_id TEXT PRIMARY KEY, host_url TEXT NOT NULL, capabilities_json TEXT NOT NULL,
+                    workspace_modes_json TEXT NOT NULL, agent_card_json TEXT NOT NULL, status INTEGER NOT NULL,
+                    last_seen_ms INTEGER NOT NULL, embedding BLOB NOT NULL);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var reg = new NodeRegistryService(new RouterDb(path), _testDb.CreateConfiguration());
+        reg.UpsertNode(MakeNode("b2-1"));
+        reg.SetTokenJti("b2-1", "jti-1");
+        Assert.Equal(HeartbeatResult.StaleToken, reg.RotateHeartbeat("b2-1", null, "other", "jti-2", out _));
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.Delete(path);
+    }
+
+    [Fact]
+    public void GetLiveNode_OnlyForNodesThatAreNotOfflineAndHeartbeatedRecently()
+    {
+        var reg = CreateRegistry(timeoutSeconds: 90);
+        reg.UpsertNode(MakeNode("fresh"));
+        reg.UpsertNode(MakeNode("stale", lastSeen: DateTimeOffset.UtcNow.AddMinutes(-5)));
+        reg.UpsertNode(MakeNode("off", NodeStatus.Offline));
+
+        Assert.NotNull(reg.GetLiveNode("fresh"));
+        Assert.Null(reg.GetLiveNode("stale"));
+        Assert.Null(reg.GetLiveNode("off"));
+        Assert.Null(reg.GetLiveNode("missing"));
+    }
 }

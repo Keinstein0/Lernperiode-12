@@ -36,9 +36,7 @@ services:
     restart: unless-stopped
 
   router:
-    build:
-      context: .
-      dockerfile: docker/router.Dockerfile   # newrouter/Dockerfile can't build yet, see that file
+    build: ./newrouter
     image: uniskv2/router:dev
     ports:
       - "127.0.0.1:8080:8080"
@@ -51,9 +49,8 @@ services:
       # ES256 key for router <-> node JWTs; generated on first start, kept in the volume.
       # Nodes fetch the public half from /.well-known/jwks.json.
       RouterAuth__PrivateKeyPath: /data/router-signing.pem
-      # Heartbeats renew node tokens, but a node that was offline longer than this
-      # can't come back (re-registration answers 409), so keep it generous.
-      RouterAuth__TokenLifetimeMinutes: "1440"
+      # Heartbeats renew node tokens; a node whose token expired re-registers with its secret.
+      RouterAuth__TokenLifetimeMinutes: "60"
       RouterAuth__InvokeTokenLifetimeSeconds: "60"
       Registry__HeartbeatTimeoutSeconds: "90"
       Database__Path: /data/router.db
@@ -71,6 +68,7 @@ services:
       ROUTER_URL: http://router:8080
       REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
       VERIFY_TOKENS: "1"            # check the router's ES256 tokens against its JWKS
+      MOCK_TEST_HOOKS: "1"          # /_mock/calls and /_mock/reset, used by integration_tests
       HEARTBEAT_SECONDS: "20"
       TASK_STEP_SECONDS: "1"
       NODE_ID: mock-coder
