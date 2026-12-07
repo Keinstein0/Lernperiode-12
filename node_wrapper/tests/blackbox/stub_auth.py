@@ -7,15 +7,30 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class StubAuthHandler(BaseHTTPRequestHandler):
+    def _read_body(self) -> bytes:
+        # The router's HttpClient (PostAsJsonAsync) sends chunked bodies, without Content-Length.
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            data = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    self.rfile.readline()
+                    return data
+                data += self.rfile.read(size)
+                self.rfile.readline()
+        return self.rfile.read(int(self.headers.get("Content-Length", "0")))
+
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length) or b"{}")
+        body = json.loads(self._read_body() or b"{}")
 
         if self.path == "/auth/nodes":
             node_id = body.get("nodeId") or body.get("node_id") or f"node-{uuid.uuid4().hex[:8]}"
-            self._send_json(200, {"nodeId": node_id, "secret": "stub-secret"})
+            self._send_json(201, {"nodeId": node_id, "oneTimeSecret": "stub-secret"})
         elif self.path == "/auth/permissions/check":
-            self._send_json(200, {"allowed": True})
+            # Like auth_node: the router needs to know who the caller is (task ownership, R1).
+            caller = body.get("callerToken") or ""
+            self._send_json(200, {"allowed": bool(caller), "reason": "stub",
+                                  "callerNodeId": f"caller-{caller[-8:]}" if caller else None})
         elif self.path == "/auth/permissions/filter":
             node_ids = body.get("nodeIds") or body.get("node_ids") or []
             self._send_json(200, {"allowedNodeIds": node_ids})
