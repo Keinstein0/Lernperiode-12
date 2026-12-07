@@ -23,6 +23,17 @@ docker build -t unisk-wrapper:latest ./node_wrapper
 ./node_builder/unisk-wrap.sh ghcr.io/inference-gateway/mock-agent:latest unisk-mock-agent:latest --upstream-port 8080
 ```
 
+## Binaries and versions
+
+The image holds two builds of the same Native AOT binary: `/unisk-wrapper` (glibc: Debian, Ubuntu,
+distroless, chiseled bases) and `/unisk-wrapper-musl` (musl: Alpine bases). A glibc binary can't
+start on Alpine (`exec /unisk-wrapper: no such file or directory`), so
+[`node_builder/unisk-wrap.sh`](../node_builder/README.md) picks the right one for the base image.
+Both are built for `amd64` and `arm64`. `unisk-wrapper --version` prints the release version.
+
+Releases: pushing a tag `wrapper-vX.Y.Z` publishes `ghcr.io/<owner>/unisk-wrapper:X.Y.Z` (multi-arch),
+the four binaries and `unisk-wrap.sh` on a GitHub Release (see [`.github/workflows/release.yml`](../.github/workflows/release.yml)).
+
 ## Environment Variables
 
 | Variable | Required | Default | Meaning |

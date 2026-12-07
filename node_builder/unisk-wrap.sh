@@ -14,6 +14,16 @@ set -euo pipefail
 #   --upstream-rpc-path <p>   Optional override for upstream JSON-RPC path (e.g. /a2a)
 #   --workspace-modes <csv>   Optional default NODE_WORKSPACE_MODES (e.g. git,files)
 #   --capabilities <csv>      Optional default NODE_CAPABILITIES
+#   --libc auto|glibc|musl    Which wrapper binary to use (default: auto, detected from the base image:
+#                             Alpine/musl bases get /unisk-wrapper-musl, everything else /unisk-wrapper)
+#   --version                 Print the version and exit
+
+UNISK_VERSION="dev"   # stamped by the release workflow
+
+if [[ "${1:-}" == "--version" ]]; then
+    echo "unisk-wrap.sh ${UNISK_VERSION}"
+    exit 0
+fi
 
 if [[ $# -lt 2 ]]; then
     echo "Usage: $0 <base-image> <target-tag> [--wrapper-image IMG] [--upstream-port 8000] [--listen-port 9000]" >&2
@@ -30,10 +40,12 @@ LISTEN_PORT="9000"
 UPSTREAM_RPC_PATH=""
 WORKSPACE_MODES=""
 CAPABILITIES=""
+LIBC="auto"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --wrapper-image) WRAPPER_IMAGE="$2"; shift 2 ;;
+        --libc) LIBC="$2"; shift 2 ;;
         --upstream-port) UPSTREAM_PORT="$2"; shift 2 ;;
         --listen-port) LISTEN_PORT="$2"; shift 2 ;;
         --upstream-rpc-path) UPSTREAM_RPC_PATH="$2"; shift 2 ;;
@@ -57,6 +69,7 @@ done
 csv_re='^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$'
 [[ -z "$WORKSPACE_MODES" || "$WORKSPACE_MODES" =~ $csv_re ]] || fail "workspace modes" "$WORKSPACE_MODES" "comma-separated words"
 [[ -z "$CAPABILITIES" || "$CAPABILITIES" =~ $csv_re ]]       || fail "capabilities" "$CAPABILITIES" "comma-separated words"
+[[ "$LIBC" =~ ^(auto|glibc|musl)$ ]] || fail "libc" "$LIBC" "auto, glibc or musl"
 
 if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
     echo "Pulling base image $BASE_IMAGE..."
@@ -74,6 +87,21 @@ if ! docker image inspect "$WRAPPER_IMAGE" >/dev/null 2>&1; then
         docker pull "$WRAPPER_IMAGE"
     fi
 fi
+
+# glibc or musl? A glibc binary can't start on a musl (Alpine) base ("exec /unisk-wrapper: no such
+# file or directory"). Look for the musl loader in the image's filesystem; this works without a
+# shell in the image (distroless, scratch).
+if [[ "$LIBC" == "auto" ]]; then
+    CID="$(docker create "$BASE_IMAGE" 2>/dev/null || docker create --entrypoint /unisk-none "$BASE_IMAGE")"
+    if ( set +o pipefail; docker export "$CID" | tar -t 2>/dev/null | grep -qE '^(\./)?(usr/)?lib/ld-musl-' ); then
+        LIBC="musl"
+    else
+        LIBC="glibc"
+    fi
+    docker rm "$CID" >/dev/null
+    echo "Base image libc: $LIBC"
+fi
+if [[ "$LIBC" == "musl" ]]; then WRAPPER_BINARY="/unisk-wrapper-musl"; else WRAPPER_BINARY="/unisk-wrapper"; fi
 
 RAW_ENTRYPOINT="$(docker inspect --format '{{json .Config.Entrypoint}}' "$BASE_IMAGE")"
 RAW_CMD="$(docker inspect --format '{{json .Config.Cmd}}' "$BASE_IMAGE")"
@@ -95,9 +123,10 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 {
     echo "FROM ${BASE_IMAGE}"
-    echo "COPY --from=${WRAPPER_IMAGE} /unisk-wrapper /unisk-wrapper"
+    echo "COPY --from=${WRAPPER_IMAGE} ${WRAPPER_BINARY} /unisk-wrapper"
     echo "LABEL org.unisk.type=\"a2a-node\" \\"
-    echo "      org.unisk.wrapped-from=\"${BASE_IMAGE}\""
+    echo "      org.unisk.wrapped-from=\"${BASE_IMAGE}\" \\"
+    echo "      org.unisk.wrapper-libc=\"${LIBC}\""
     echo "ENV UPSTREAM_A2A_URL=\"http://127.0.0.1:${UPSTREAM_PORT}\" LISTEN_PORT=\"${LISTEN_PORT}\""
     if [[ -n "$UPSTREAM_RPC_PATH" ]]; then
         echo "ENV UPSTREAM_RPC_PATH=\"${UPSTREAM_RPC_PATH}\""
