@@ -31,8 +31,14 @@ start on Alpine (`exec /unisk-wrapper: no such file or directory`), so
 [`node_builder/unisk-wrap.sh`](../node_builder/README.md) picks the right one for the base image.
 Both are built for `amd64` and `arm64`. `unisk-wrapper --version` prints the release version.
 
-Releases: pushing a tag `wrapper-vX.Y.Z` publishes `ghcr.io/<owner>/unisk-wrapper:X.Y.Z` (multi-arch),
-the four binaries and `unisk-wrap.sh` on a GitHub Release (see [`.github/workflows/release.yml`](../.github/workflows/release.yml)).
+Releases: add a `## [X.Y.Z]` section to [`CHANGELOG.md`](CHANGELOG.md) and push a tag `wrapper-vX.Y.Z`.
+After the full CI passes, [`release.yml`](../.github/workflows/release.yml) publishes
+`ghcr.io/<owner>/unisk-wrapper:X.Y.Z` (amd64 + arm64) and a GitHub Release with the four binaries,
+`unisk-wrap.sh` preset to that image, and `SHA256SUMS`:
+
+```bash
+git tag -a wrapper-v1.0.0 -m "unisk-wrapper 1.0.0" && git push origin wrapper-v1.0.0
+```
 
 ## Environment Variables
 
