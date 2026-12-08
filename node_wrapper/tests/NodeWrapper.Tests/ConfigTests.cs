@@ -36,4 +36,11 @@ public class ConfigTests
     {
         Assert.Throws<ArgumentException>(() => WrapperConfig.Parse([], _ => null));
     }
+
+    [Fact]
+    public void WrapperVersion_IsTheAssemblyVersion_WithoutTheCommitSuffix()
+    {
+        Assert.False(string.IsNullOrWhiteSpace(WrapperVersion.Current));
+        Assert.DoesNotContain("+", WrapperVersion.Current);
+    }
 }

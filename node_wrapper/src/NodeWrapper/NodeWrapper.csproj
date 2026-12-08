@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- release.yml / the Dockerfile set the real version (-p:Version=X.Y.Z) -->
+    <Version>0.0.0-dev</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Native AOT compatible: all AOT/trim analyzers enforced on every build; pass -p:PublishAot=true on publish (Dockerfile) -->

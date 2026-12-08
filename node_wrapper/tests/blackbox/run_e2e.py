@@ -172,6 +172,10 @@ def main():
         )
         assert send_status == 200 and '"isError":true' not in send_body, f"send_task failed: {send_status} {send_body}"
         print("[ok] newrouter MCP send_task succeeded end-to-end against wrapped mock-agent!", flush=True)
+    except Exception:
+        # show what the containers said before they're removed (CI has no other way to see it)
+        subprocess.run(compose + ["logs", "--no-color", "--timestamps"], check=False)
+        raise
     finally:
         run(compose + ["down", "-v", "--remove-orphans"])
 

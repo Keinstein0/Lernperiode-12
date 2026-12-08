@@ -1,0 +1,21 @@
+# Weekly update PRs for the pinned GitHub Actions and the package dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: nuget
+    directories: ["/newrouter", "/newrouter.Tests", "/node_wrapper/src/NodeWrapper", "/node_wrapper/tests/NodeWrapper.Tests", "/auth_node/src/AuthNode", "/auth_node/tests/AuthNode.Tests"]
+    schedule: { interval: weekly }
+    groups:
+      nuget: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directories: ["/frontend", "/mock-mcp-server"]
+    schedule: { interval: weekly }
+    groups:
+      npm: { patterns: ["*"], update-types: ["minor", "patch"] }
+  - package-ecosystem: docker
+    directories: ["/newrouter", "/auth_node", "/node_wrapper", "/mock-a2a-node", "/integration_tests"]
+    schedule: { interval: weekly }

@@ -30,12 +30,14 @@ Standalone packaging tool that wraps any existing A2A server Docker image with t
 
 | Flag | Default | Description |
 |---|---|---|
-| `--wrapper-image <img\|tag>` | `unisk-wrapper:latest` (or `$UNISK_WRAPPER_IMAGE`) | Wrapper image containing `/unisk-wrapper` |
+| `--wrapper-image <img\|tag>` | `unisk-wrapper:latest` (or `$UNISK_WRAPPER_IMAGE`) | Wrapper image containing `/unisk-wrapper` and `/unisk-wrapper-musl` |
+| `--libc auto\|glibc\|musl` | `auto` | Which wrapper binary goes into the image. `auto` looks for the musl loader in the base image's filesystem (no shell needed): Alpine/musl bases get the musl build, everything else the glibc build |
 | `--upstream-port <port>` | `8000` | Port the native A2A server listens on inside the container |
 | `--listen-port <port>` | `9000` | Port `/unisk-wrapper` exposes to the UniSKv2 Router |
 | `--upstream-rpc-path <path>` | auto from `agent-card.json` | Explicit upstream JSON-RPC path override (e.g. `/a2a`) |
 | `--workspace-modes <csv>` | — | Default `NODE_WORKSPACE_MODES` baked into the image |
 | `--capabilities <csv>` | — | Default `NODE_CAPABILITIES` baked into the image |
+| `--version` | — | Print the script's version (set by the release) and exit |
 
 ## Safety
 

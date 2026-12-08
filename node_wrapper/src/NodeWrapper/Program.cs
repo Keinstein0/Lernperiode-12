@@ -1,4 +1,11 @@
+using System.Reflection;
 using NodeWrapper;
+
+if (args is ["--version"])
+{
+    Console.WriteLine($"unisk-wrapper {WrapperVersion.Current}");
+    return 0;
+}
 
 var config = WrapperConfig.Parse(args);
 var app = WrapperHostFactory.CreateApp(config);
@@ -70,4 +77,12 @@ public static class WrapperHostFactory
 
         return app;
     }
+}
+
+public static class WrapperVersion
+{
+    /// <summary>The release version (-p:Version=... at publish), without the "+commit" suffix.</summary>
+    public static string Current { get; } =
+        (typeof(WrapperVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0")
+            .Split('+')[0];
 }

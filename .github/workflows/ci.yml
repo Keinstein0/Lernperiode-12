@@ -1,0 +1,226 @@
+# Tests every part of the repository. Runs on pushes to main, on pull requests, by hand,
+# and from release.yml (workflow_call) before anything is released.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
+
+jobs:
+  # ── .NET 8: router + node wrapper (unit tests and the in-process router+wrapper E2E) ──
+  router-and-wrapper:
+    name: Router + wrapper (.NET 8)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: |
+            newrouter/newrouter.csproj
+            newrouter.Tests/newrouter.Tests.csproj
+            node_wrapper/src/NodeWrapper/NodeWrapper.csproj
+            node_wrapper/tests/NodeWrapper.Tests/NodeWrapper.Tests.csproj
+      - name: Test (Lernperiode-12.sln)
+        run: dotnet test Lernperiode-12.sln -c Release --logger "trx" --results-directory test-results
+      - name: Native AOT publish of the wrapper (AOT/trim warnings are errors)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev >/dev/null
+          dotnet publish node_wrapper/src/NodeWrapper/NodeWrapper.csproj -c Release -r linux-x64 \
+            -p:PublishAot=true -o wrapper-out
+          ./wrapper-out/NodeWrapper --version
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-router-wrapper
+          path: test-results
+          if-no-files-found: ignore
+
+  # ── .NET 10: auth node (in-process tests, then the AOT binary over HTTP) ──
+  auth-node:
+    name: Auth node (.NET 10)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x   # needs 10.0.404+ (auth_node/README.md); x resolves to the latest
+          cache: true
+          cache-dependency-path: |
+            auth_node/src/AuthNode/AuthNode.csproj
+            auth_node/tests/AuthNode.Tests/AuthNode.Tests.csproj
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: dotnet test auth_node/tests/AuthNode.Tests -c Release --logger "trx" --results-directory test-results
+      - name: Native AOT publish (AOT/trim warnings are errors)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev >/dev/null
+          dotnet publish auth_node/src/AuthNode/AuthNode.csproj -c Release -r linux-x64 -o auth-out
+      - name: Black-box spec test against the AOT binary
+        run: python3 auth_node/tests/blackbox/spec_test.py auth-out/AuthNode 18090
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-auth-node
+          path: test-results
+          if-no-files-found: ignore
+
+  # ── Python and shell: mock A2A node, node builder script, test code ──
+  python-and-shell:
+    name: Mock node + node builder
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Mock A2A node unit tests
+        working-directory: mock-a2a-node
+        run: python -m unittest -v test_node.py
+      - name: unisk-wrap.sh tests (fake docker)
+        run: bash node_builder/tests/wrap_script_test.sh
+      - name: ShellCheck (errors)
+        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh
+      - name: Test and tool scripts compile
+        run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node
+
+  # ── TypeScript: mock MCP server ──
+  mock-mcp-server:
+    name: Mock MCP server
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mock-mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mock-mcp-server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+
+  # ── Svelte frontend ──
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Build
+        run: npm run build
+      # Known failures on main (Prettier formatting; svelte-check can't resolve the
+      # "#lib/*" subpath imports that Vite resolves). Reported, not blocking yet:
+      # remove continue-on-error once they're fixed.
+      - name: Lint (not blocking yet)
+        id: lint
+        continue-on-error: true
+        run: npm run lint
+      - name: Type check (not blocking yet)
+        id: check
+        continue-on-error: true
+        run: npm run check
+      - name: Report
+        if: steps.lint.outcome == 'failure' || steps.check.outcome == 'failure'
+        run: |
+          echo "::warning title=Frontend::lint: ${{ steps.lint.outcome }}, check: ${{ steps.check.outcome }} (not blocking yet, see ci.yml)"
+
+  # ── Docker: the whole stack (router + auth node + mock nodes) and the interaction tests ──
+  stack:
+    name: Interaction tests (Docker stack)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Secrets for this run
+        run: python3 scripts/make_env.py
+      - name: Build and start the stack
+        run: docker compose -f docker-compose.v2.yml up --build -d
+      - name: Interaction tests
+        run: docker compose -f docker-compose.v2.yml --profile test run --build --rm tests
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.v2.yml --profile test logs --no-color --timestamps
+      - name: Stop
+        if: always()
+        run: docker compose -f docker-compose.v2.yml --profile test down -v
+
+  # ── Docker: the wrapper around a real third-party A2A image (Alpine-based) ──
+  wrapper-blackbox:
+    name: Wrapper black-box E2E
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wrap ghcr.io/inference-gateway/mock-agent and run it against the router
+        run: python3 node_wrapper/tests/blackbox/run_e2e.py   # prints the container logs if it fails
+
+  # ── CD: every green push to main publishes the stack images to GHCR (tags main + sha-<commit>) ──
+  publish-images:
+    name: Publish images (main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [router-and-wrapper, auth-node, python-and-shell, mock-mcp-server, frontend, stack, wrapper-blackbox]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: uniskv2-router, context: newrouter }
+          - { name: uniskv2-auth-node, context: auth_node }
+          - { name: uniskv2-mock-a2a-node, context: mock-a2a-node }
+          - { name: unisk-wrapper, context: node_wrapper }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (GHCR needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          build-args: VERSION=0.0.0-main.${{ github.run_number }}
+          tags: |
+            ${{ env.IMAGE }}:main
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

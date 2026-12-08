@@ -119,6 +119,34 @@ contract problems between the two. The interaction tests can, and
 `RouterContractTests` in the Auth node's suite checks the same contract from
 the Auth node's side.
 
+## CI/CD
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to
+`main` (and by hand). The jobs run in parallel:
+
+| Job | What it runs |
+|---|---|
+| Router + wrapper (.NET 8) | `dotnet test Lernperiode-12.sln` (incl. the in-process router + wrapper E2E), Native AOT publish of the wrapper |
+| Auth node (.NET 10) | `dotnet test`, Native AOT publish, the 109-check black-box test against that binary |
+| Mock node + node builder | mock node unit tests, `unisk-wrap.sh` tests, ShellCheck, all Python scripts compile |
+| Mock MCP server | `npm ci`, typecheck, build |
+| Frontend | `npm ci`, build. `lint` and `check` run but don't block yet: they fail on `main` today (formatting, and `svelte-check` can't resolve the `#lib/*` imports) |
+| Interaction tests | builds every image, starts this stack, runs `integration_tests/` |
+| Wrapper black-box E2E | wraps the real (Alpine-based) `ghcr.io/inference-gateway/mock-agent` image and drives it through the router |
+
+When everything passes on `main`, it publishes `ghcr.io/<owner>/uniskv2-router`, `uniskv2-auth-node`,
+`uniskv2-mock-a2a-node` and `unisk-wrapper` tagged `main` and `sha-<commit>`.
+
+**Releasing the node wrapper tool:** add a `## [X.Y.Z]` section to
+[`node_wrapper/CHANGELOG.md`](node_wrapper/CHANGELOG.md), then push a tag `wrapper-vX.Y.Z`.
+[`release.yml`](.github/workflows/release.yml) runs the full CI, builds amd64 and arm64
+natively, and publishes the multi-arch image `ghcr.io/<owner>/unisk-wrapper:X.Y.Z` (plus
+`X.Y` and `latest`, unless it's a pre-release like `1.1.0-rc.1`). It then creates a GitHub
+Release with the four binaries (glibc/musl × amd64/arm64), `unisk-wrap.sh` preset to that image,
+`SHA256SUMS`, and the changelog section as release notes.
+
+Dependabot (`.github/dependabot.yml`) opens weekly grouped update PRs for actions, NuGet, npm and base images.
+
 ## What changed in the auth node
 
 It now accepts what the router sends:
