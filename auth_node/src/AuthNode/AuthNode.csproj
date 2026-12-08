@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <!-- Plain ADO.NET over SQLite: hand-written SQL, no ORM, no reflection -->
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
   </ItemGroup>
 
   <ItemGroup>
