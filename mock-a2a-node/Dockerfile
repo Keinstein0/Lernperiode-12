@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 WORKDIR /app
 COPY node.py .
 RUN useradd --uid 10001 --no-create-home mock && mkdir /data && chown mock /data
