@@ -5,7 +5,7 @@
 # platform it runs on (amd64 or arm64); the release builds each natively and merges them.
 
 # ── glibc build ──────────────────────────────────────────────────────────────
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build-glibc
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build-glibc
 ARG VERSION=0.0.0-dev
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -21,7 +21,7 @@ RUN RID="linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')" \
     && mv /out/NodeWrapper /out/unisk-wrapper
 
 # ── musl build (Alpine) ─────────────────────────────────────────────────────
-FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build-musl
+FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build-musl
 ARG VERSION=0.0.0-dev
 RUN apk add --no-cache clang build-base zlib-dev
 WORKDIR /src
