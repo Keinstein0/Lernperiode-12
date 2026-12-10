@@ -164,3 +164,8 @@ button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.55}
 .task-actions{margin-top:20px}
 .task-detail code{font-size:11px}
 .danger-button{font-size:12px}
+/* UniSKv2: project conversation */
+.chat-tools select{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:7px 9px;color:#c9d1d9;font-size:12px;max-width:190px}
+.presence-dot.busy{background:#bd9b5d}
+.presence-dot.attention{background:#d29922}
+.composer-error{color:#f85149}

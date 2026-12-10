@@ -8,6 +8,7 @@
 	import TaskPanel from '#lib/components/TaskPanel.svelte';
 	import {
 		errorMessage,
+		followTask,
 		forgetTask,
 		getNodes,
 		isTerminal,
@@ -96,6 +97,7 @@
 		try {
 			const entry = await sendTask({ nodeId: selectedNode, text: description.trim() });
 			tasks = [entry, ...tasks.filter((t) => t.id !== entry.id)];
+			followTask(entry.id, updateEntry);
 			selectedId = entry.id;
 			description = '';
 			rankedFor = '';
@@ -276,7 +278,10 @@
 			<TaskPanel
 				entry={selected}
 				agentName={nameOf(selected.nodeId)}
-				onchange={updateEntry}
+				onchange={(entry) => {
+					updateEntry(entry);
+					followTask(entry.id, updateEntry);
+				}}
 				onclose={() => select(null)}
 				onforget={forget}
 			/>

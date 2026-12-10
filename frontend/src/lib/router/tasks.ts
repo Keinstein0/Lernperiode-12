@@ -397,3 +397,34 @@ export function downloadText(filename: string, text: string): void {
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Re-reads a just-sent task a few times shortly after sending, so quick answers and
+ * questions show up before the next regular poll. Stops early once the task settles.
+ */
+export function followTask(
+	taskId: string,
+	onupdate: (entry: TrackedTask) => void,
+	delays = [800, 2000, 4000, 7000]
+): () => void {
+	let stopped = false;
+	const timers = delays.map((ms) =>
+		setTimeout(async () => {
+			if (stopped) return;
+			try {
+				const entry = await getTask(taskId);
+				if (stopped) return;
+				onupdate(entry);
+				const state = entry.task?.state ?? 'unknown';
+				if (isTerminal(state) || needsInput(state)) stop();
+			} catch {
+				/* the regular poll reports errors */
+			}
+		}, ms)
+	);
+	function stop() {
+		stopped = true;
+		timers.forEach(clearTimeout);
+	}
+	return stop;
+}

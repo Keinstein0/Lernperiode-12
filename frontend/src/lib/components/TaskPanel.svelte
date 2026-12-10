@@ -54,6 +54,15 @@
 		}
 	}
 
+	/** A failed task can't be restarted: send its first message again as a new task. */
+	function sendAgain() {
+		const first = task?.history.find((m) => m.role === 'user');
+		const text = first ? partsToMarkdown(first.parts) : entry.title;
+		void run('again', () =>
+			sendTask({ nodeId: entry.nodeId, text, project: entry.project, contextId: entry.contextId })
+		);
+	}
+
 	function sendAnswer() {
 		const text = answer.trim();
 		if (!text) return;
@@ -146,6 +155,13 @@
 			onclick={() => downloadText(`unisk-task-${entry.id}.md`, taskReport(entry, agentName))}
 			><Icon name="download" />Download report</button
 		>
+		{#if ['failed', 'canceled', 'rejected'].includes(taskState)}
+			<button class="secondary-button" disabled={Boolean(working)} onclick={sendAgain}
+				><Icon name="refresh" />{working === 'again'
+					? 'Sending…'
+					: 'Send again as new task'}</button
+			>
+		{/if}
 		{#if !isTerminal(taskState) && !task?.directReply}
 			<button
 				class="danger-button"
