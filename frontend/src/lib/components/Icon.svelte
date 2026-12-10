@@ -26,6 +26,12 @@
     <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>
   {:else if name === 'circle-dashed'}
     <path d="M12 3a9 9 0 0 1 4.5 1.2M19 7a9 9 0 0 1 1.8 4.5M20 15a9 9 0 0 1-3 4M13 21a9 9 0 0 1-4.5-1.2M5 17a9 9 0 0 1-1.8-4.5M4 9a9 9 0 0 1 3-4"/>
+  {:else if name === 'circle-help'}
+    <circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>
+  {:else if name === 'circle-x'}
+    <circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>
+  {:else if name === 'search'}
+    <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
   {:else if name === 'circle-pause'}
     <circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/>
   {:else if name === 'send'}

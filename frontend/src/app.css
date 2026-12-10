@@ -130,3 +130,23 @@ button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.55}
 .login-box .primary-button:hover{background:#2ea043}
 .settings-section dl.detail-list{max-width:520px}
 .tool-list{font-size:11px;color:#8b949e;line-height:1.7;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+/* UniSKv2: agents */
+.status-symbol.attention{color:#d29922}
+.status-symbol.danger{color:#cf6f6f}
+.agent-search{display:flex;gap:10px;align-items:center;margin-bottom:22px}
+.agent-search input{flex:1;min-width:0;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#c9d1d9;padding:9px 12px;font:inherit;font-size:13px}
+.agent-search select{border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#c9d1d9;padding:9px 10px;font-size:12px}
+.agent-row-main{min-width:0;flex:1}
+.agent-row-main p{font-size:12px;color:#8b949e;margin-top:6px;line-height:1.5}
+.tag-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.tag{font-size:11px;color:#8b949e;border:1px solid #30363d;border-radius:20px;padding:2px 8px;white-space:nowrap}
+.tag.mode{color:#79c0ff;border-color:rgba(56,139,253,.35)}
+.score-bar{display:inline-block;width:46px;height:4px;border-radius:4px;background:#21262d;overflow:hidden;vertical-align:middle;margin-right:6px}
+.score-bar i{display:block;height:100%;background:#3f7fbf}
+.agent-side{display:grid;gap:8px;justify-items:end;flex:none}
+.skill-list{display:grid;gap:0;border-top:1px solid #30363d;margin-top:12px}
+.skill-item{padding:15px 4px;border-bottom:1px solid #30363d}
+.skill-item strong{font-size:13px}
+.skill-item p{font-size:12px;color:#8b949e;margin-top:6px;line-height:1.5}
+.json-block{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:14px;font-size:11px;line-height:1.6;color:#c9d1d9;overflow:auto;max-height:360px;margin-top:12px}
+.agent-url{font-size:11px;margin-top:16px;word-break:break-all}

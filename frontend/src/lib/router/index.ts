@@ -8,3 +8,5 @@ export {
 	errorMessage,
 	RouterError
 } from './client';
+export * from './nodes';
+export * from './polling';
