@@ -16,12 +16,7 @@ export default defineConfig({
     proxy: {
       // The router has no CORS headers, so the browser talks to it same-origin through Vite.
       // The router still checks the Origin header: add this page's origin to Mcp__AllowedOrigins.
-      '/mcp': { target: ROUTER_URL, changeOrigin: true },
-      '/api': {
-        target: process.env.ROUTER_INTERNAL_URL || 'http://localhost:5000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, '')
-      }
+      '/mcp': { target: ROUTER_URL, changeOrigin: true }
     }
   }
 });
