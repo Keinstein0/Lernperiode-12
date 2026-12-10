@@ -20,6 +20,7 @@
 		sendTask,
 		startPolling,
 		stateLabel,
+		toast,
 		updateProject,
 		type AgentNode,
 		type Project,
@@ -33,7 +34,6 @@
 	let nodes = $state<AgentNode[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let notice = $state('');
 
 	let editing = $state(false);
 	let editName = $state('');
@@ -139,7 +139,7 @@
 			repository: editRepository.trim() || null
 		});
 		editing = false;
-		notice = 'Project updated';
+		toast({ kind: 'success', title: 'Project updated' });
 	}
 
 	async function removeProject() {
@@ -153,7 +153,6 @@
 	async function createTask() {
 		if (!project || !taskDescription.trim() || !taskNode || assigning) return;
 		assigning = true;
-		notice = '';
 		try {
 			const entry = await sendTask({
 				nodeId: taskNode,
@@ -168,9 +167,9 @@
 			selectedId = entry.id;
 			taskDescription = '';
 			showNewTask = false;
-			notice = `Task sent to ${nameOf(entry.nodeId)}`;
+			toast({ kind: 'info', title: 'Task sent', body: `${nameOf(entry.nodeId)}: ${entry.title}` });
 		} catch (e) {
-			notice = errorMessage(e);
+			toast({ kind: 'error', title: 'Could not send the task', body: errorMessage(e) });
 		} finally {
 			assigning = false;
 		}
@@ -425,7 +424,6 @@
 					</div>
 				</section>
 			{/if}
-			{#if notice}<p class="action-note" role="status">{notice}</p>{/if}
 			{#if selected && tab !== 'conversation'}
 				<TaskPanel
 					entry={selected}

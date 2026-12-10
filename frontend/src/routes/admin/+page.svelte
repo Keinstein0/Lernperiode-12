@@ -9,13 +9,13 @@
 		adminPromoteNode,
 		adminUpdatePermissions,
 		errorMessage,
+		toast,
 		type NodeIdentity
 	} from '#lib/router';
 
 	let identities = $state<NodeIdentity[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let notice = $state('');
 	let busy = $state('');
 	let query = $state('');
 	let expanded = $state<string | null>(null);
@@ -40,14 +40,13 @@
 
 	async function run(key: string, action: () => Promise<void>, done: string) {
 		busy = key;
-		notice = '';
 		try {
 			await action();
-			notice = done;
+			toast({ kind: 'success', title: done });
 			grantTarget = '';
 			await refresh();
 		} catch (e) {
-			notice = errorMessage(e);
+			toast({ kind: 'error', title: 'Permission change failed', body: errorMessage(e) });
 		} finally {
 			busy = '';
 			confirming = null;
@@ -218,6 +217,5 @@
 				</div>
 			</section>
 		{/if}
-		{#if notice}<p class="action-note" role="status">{notice}</p>{/if}
 	</div></AppShell
 >

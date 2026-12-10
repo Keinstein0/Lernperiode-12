@@ -215,11 +215,37 @@ function writeIndex(index: Record<string, TrackedTask>): void {
 	localStorage.setItem(indexKey(), JSON.stringify(index));
 }
 
+/** A tracked task moved to a new state (seen by any refresh, on any page). */
+export interface TaskChange {
+	entry: TrackedTask;
+	from: TaskState;
+	to: TaskState;
+}
+const changeListeners = new Set<(change: TaskChange) => void>();
+
+export function onTaskChange(listener: (change: TaskChange) => void): () => void {
+	changeListeners.add(listener);
+	return () => changeListeners.delete(listener);
+}
+
 function remember(entry: TrackedTask): TrackedTask {
 	const index = readIndex();
+	const from = index[entry.id]?.task?.state;
 	index[entry.id] = { ...index[entry.id], ...entry };
 	writeIndex(index);
-	return index[entry.id];
+	const saved = index[entry.id];
+	const to = saved.task?.state;
+	// Only real transitions of tasks we already knew, so imports and reloads stay quiet.
+	if (from && to && from !== to)
+		changeListeners.forEach((listener) => listener({ entry: saved, from, to }));
+	return saved;
+}
+
+/** True if any task in the local index may still change. */
+export function hasOpenTasks(): boolean {
+	return Object.values(readIndex()).some(
+		(t) => !t.task || (!isTerminal(t.task.state) && !t.task.directReply)
+	);
 }
 
 export function getTracked(taskId: string): TrackedTask | undefined {

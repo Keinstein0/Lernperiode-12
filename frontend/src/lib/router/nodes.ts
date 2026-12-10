@@ -107,15 +107,24 @@ function nodeList(data: unknown): unknown[] {
 	return [];
 }
 
+const names = new Map<string, string>();
+
+/** Display name of a node seen before (for notifications); falls back to the id. */
+export const nodeName = (nodeId: string) => names.get(nodeId) ?? nodeId;
+
 /** get_nodes: nodes the caller may read, ranked by similarity to `query` (best first). */
 export async function getNodes(query = ''): Promise<AgentNode[]> {
-	return nodeList(await callTool('get_nodes', { query })).map(normalizeNode);
+	const nodes = nodeList(await callTool('get_nodes', { query })).map(normalizeNode);
+	nodes.forEach((n) => names.set(n.id, n.name));
+	return nodes;
 }
 
 /** get_node: one node with its full AgentCard. */
 export async function getNode(nodeId: string): Promise<AgentNode | null> {
 	const data = await callTool('get_node', { node_id: nodeId });
-	return data ? normalizeNode(data) : null;
+	const node = data ? normalizeNode(data) : null;
+	if (node) names.set(node.id, node.name);
+	return node;
 }
 
 /** get_extended_agent_card: extra card details, only for nodes that advertise them. */

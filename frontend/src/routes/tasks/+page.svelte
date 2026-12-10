@@ -16,6 +16,7 @@
 		sendTask,
 		startPolling,
 		stateLabel,
+		toast,
 		type AgentNode,
 		type TrackedTask
 	} from '#lib/router';
@@ -24,7 +25,6 @@
 	let nodes = $state<AgentNode[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let notice = $state('');
 
 	let query = $state('');
 	let stateFilter = $state('all');
@@ -84,7 +84,7 @@
 			if (!current || current.status !== 'free')
 				selectedNode = nodes.find((n) => n.status === 'free')?.id ?? selectedNode;
 		} catch (e) {
-			notice = errorMessage(e);
+			toast({ kind: 'error', title: 'Could not rank agents', body: errorMessage(e) });
 		} finally {
 			ranking = false;
 		}
@@ -93,7 +93,6 @@
 	async function createTask() {
 		if (!selectedNode || !description.trim() || sending) return;
 		sending = true;
-		notice = '';
 		try {
 			const entry = await sendTask({ nodeId: selectedNode, text: description.trim() });
 			tasks = [entry, ...tasks.filter((t) => t.id !== entry.id)];
@@ -102,9 +101,9 @@
 			description = '';
 			rankedFor = '';
 			showNew = false;
-			notice = `Task sent to ${nameOf(entry.nodeId)}`;
+			toast({ kind: 'info', title: 'Task sent', body: `${nameOf(entry.nodeId)}: ${entry.title}` });
 		} catch (e) {
-			notice = errorMessage(e);
+			toast({ kind: 'error', title: 'Could not send the task', body: errorMessage(e) });
 		} finally {
 			sending = false;
 		}
@@ -273,7 +272,6 @@
 				{/each}
 			</div>
 		</section>
-		{#if notice}<p class="action-note" role="status">{notice}</p>{/if}
 		{#if selected}
 			<TaskPanel
 				entry={selected}
