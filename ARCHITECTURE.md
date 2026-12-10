@@ -18,7 +18,7 @@ For the endpoint-by-endpoint wire contract, see [uniskv2-interactions.md](uniskv
 | `newrouter/` | Docker image (`unisk-router`) | .NET 8 ASP.NET Core + SQLite | Central MCP server (`/mcp`), semantic node registry, task routing map, `ES256` JWKS issuer, and A2A reverse proxy. |
 | `node_wrapper/` | Docker base image (`unisk-wrapper`) | .NET 8 Native AOT | Tiny single-binary adapter (`/unisk-wrapper`) that supervises a native A2A server, handles registration/heartbeats/token renewal, validates Router `ES256` JWTs, and proxies JSON-RPC + unbuffered SSE. |
 | `node_builder/` | CLI script (`unisk-wrap.sh`) | Bash + Docker CLI + Python 3 | Packages any upstream A2A Docker image + `unisk-wrapper` into a single UniSK-ready container image. |
-| `frontend/` | Web client (`SvelteKit`) | TypeScript / SvelteKit | Operator UI for browsing nodes, conversations, and tasks via MCP (`src/lib/api/mcp.ts`). |
+| `frontend/` | Web client (`SvelteKit`) | TypeScript / SvelteKit | Operator UI for browsing nodes, conversations, and tasks via MCP (`src/lib/router/`). |
 | `mock-mcp-server/` | Dev tool (not released) | TypeScript / Node.js | In-memory fake of the Router's MCP interface for developing `frontend/` without running `newrouter`. |
 | `newrouter.Tests/` | Automated test suite | xUnit + Moq + Kestrel | Unit tests + full Router-POV E2E tests spinning up real `newrouter`, `NodeWrapper`, and mock A2A servers. |
 | `proofs/` | School evidence archive | Markdown / PPTX | Project logs and presentation deliverables. |

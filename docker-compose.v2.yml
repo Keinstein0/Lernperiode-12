@@ -2,10 +2,12 @@
 #
 #   python scripts/make_env.py                                        # once: random secrets in .env
 #   docker compose -f docker-compose.v2.yml up --build -d
+#   docker compose -f docker-compose.v2.yml --profile ui up --build -d   # same, plus the frontend
 #   docker compose -f docker-compose.v2.yml --profile test run --rm tests
 #   docker compose -f docker-compose.v2.yml down -v                   # stop and wipe all data
 #
-# Only the router is published (http://127.0.0.1:8080, MCP endpoint /mcp).
+# Only the router (http://127.0.0.1:8080, MCP endpoint /mcp) and, with the ui
+# profile, the frontend (http://127.0.0.1:5173) are published.
 # The auth node and the mock nodes are reachable only inside this network.
 # See STACK.md.
 
@@ -54,6 +56,8 @@ services:
       RouterAuth__InvokeTokenLifetimeSeconds: "60"
       Registry__HeartbeatTimeoutSeconds: "90"
       Database__Path: /data/router.db
+      # Browser origins allowed on /mcp (the frontend service below).
+      Mcp__AllowedOrigins: http://localhost:5173,http://127.0.0.1:5173
     volumes:
       - router-data:/data
     depends_on:
@@ -100,6 +104,23 @@ services:
     depends_on:
       - router
       - mock-coder   # same image; built by mock-coder
+    restart: unless-stopped
+
+  # Operator UI (SvelteKit dev server), only with --profile ui: http://localhost:5173.
+  # Sign in with "Router" and a caller token from:
+  #   docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.demo
+    image: uniskv2/frontend:dev
+    profiles: ["ui"]
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      ROUTER_URL: http://router:8080   # target of the /mcp dev proxy
+    depends_on:
+      - router
     restart: unless-stopped
 
   # Interaction tests: docker compose -f docker-compose.v2.yml --profile test run --rm tests

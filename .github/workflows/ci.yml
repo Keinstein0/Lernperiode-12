@@ -137,21 +137,19 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Build
         run: npm run build
-      # Known failures on main (Prettier formatting; svelte-check can't resolve the
-      # "#lib/*" subpath imports that Vite resolves). Reported, not blocking yet:
+      - name: Type check
+        run: npm run check
+      # Known failures (Prettier formatting of the older dense components and
+      # svelte/no-navigation-without-resolve). Reported, not blocking yet:
       # remove continue-on-error once they're fixed.
       - name: Lint (not blocking yet)
         id: lint
         continue-on-error: true
         run: npm run lint
-      - name: Type check (not blocking yet)
-        id: check
-        continue-on-error: true
-        run: npm run check
       - name: Report
-        if: steps.lint.outcome == 'failure' || steps.check.outcome == 'failure'
+        if: steps.lint.outcome == 'failure'
         run: |
-          echo "::warning title=Frontend::lint: ${{ steps.lint.outcome }}, check: ${{ steps.check.outcome }} (not blocking yet, see ci.yml)"
+          echo "::warning title=Frontend::lint: ${{ steps.lint.outcome }} (not blocking yet, see ci.yml)"
 
   # ── Docker: the whole stack (router + auth node + mock nodes) and the interaction tests ──
   stack:

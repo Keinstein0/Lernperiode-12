@@ -33,6 +33,7 @@
 	},
 	"imports": {
 		"#lib": "./src/lib/index.ts",
+		"#lib/router": "./src/lib/router/index.ts",
 		"#lib/*": "./src/lib/*"
 	},
 	"dependencies": {
