@@ -1,5 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { getConnection, type Connection } from './session';
 
 /**
@@ -79,9 +80,17 @@ export async function listToolNames(
 	connection: Connection = requireConnection()
 ): Promise<Set<string>> {
 	const entry = clientFor(connection);
+	// Not client.listTools(): the SDK validates every inputSchema strictly and rejects the
+	// router's `"message": true` (C# JsonElement parameters of send_task / send_task_stream),
+	// although `true` is valid JSON Schema. Only the tool names are needed here.
 	entry.tools ??= entry.client
-		.then((client) => client.listTools())
-		.then((res) => new Set(res.tools.map((tool) => tool.name)));
+		.then((client) => client.request({ method: 'tools/list', params: {} }, ResultSchema))
+		.then((res) => {
+			const tools = Array.isArray(res.tools) ? (res.tools as { name?: unknown }[]) : [];
+			return new Set(
+				tools.map((tool) => tool.name).filter((n): n is string => typeof n === 'string')
+			);
+		});
 	entry.tools.catch(() => {
 		entry.tools = undefined;
 	});
