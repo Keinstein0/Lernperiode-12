@@ -10,3 +10,4 @@ export {
 } from './client';
 export * from './nodes';
 export * from './polling';
+export * from './tasks';

@@ -8,12 +8,16 @@
 		errorMessage,
 		getExtendedAgentCard,
 		getNode,
+		listTasks,
 		relativeTime,
 		startPolling,
-		type AgentNode
+		stateLabel,
+		type AgentNode,
+		type TrackedTask
 	} from '#lib/router';
 
 	let agent = $state<AgentNode | null>(null);
+	let tasks = $state<TrackedTask[]>([]);
 	let loading = $state(true);
 	let error = $state('');
 	let extended = $state<Record<string, unknown> | null>(null);
@@ -23,9 +27,13 @@
 	async function refresh(silent = false) {
 		const id = page.params.agent ?? '';
 		try {
-			const next = await getNode(id);
+			const [next, nextTasks] = await Promise.all([
+				getNode(id),
+				listTasks({ filter: (t) => t.nodeId === id })
+			]);
 			if (page.params.agent !== id) return;
 			agent = next;
+			tasks = nextTasks;
 			error = '';
 		} catch (e) {
 			if (!silent) error = errorMessage(e);
@@ -84,6 +92,29 @@
 							</div>
 						{:else}
 							<p class="empty-state">This agent card lists no skills.</p>
+						{/each}
+					</div>
+					<div class="section-title section-heading">
+						<h2>Your tasks on this agent <span class="count">{tasks.length}</span></h2>
+						{#if agent.status !== 'offline'}<a
+								class="secondary-button"
+								href="/tasks?node={encodeURIComponent(agent.id)}"><Icon name="plus" />New task</a
+							>{/if}
+					</div>
+					<div class="simple-list">
+						{#each tasks.slice(0, 6) as entry (entry.id)}
+							{@const taskState = entry.task?.state ?? 'unknown'}
+							<a class="simple-row" href="/tasks?task={encodeURIComponent(entry.id)}"
+								><StatusIcon status={taskState} label={stateLabel(taskState)} />
+								<div>
+									<strong>{entry.title}</strong><small
+										>{new Date(entry.createdAt).toLocaleString()}</small
+									>
+								</div>
+								<span class="row-end">{stateLabel(taskState)}</span></a
+							>
+						{:else}
+							<p class="empty-state">No tasks from this browser yet.</p>
 						{/each}
 					</div>
 					<h2 class="section-heading">Agent card</h2>
