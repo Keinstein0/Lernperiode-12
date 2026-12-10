@@ -54,6 +54,8 @@
     <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>
   {:else if name === 'activity'}
     <path d="M3 12h4l3-7 4 14 3-7h4"/>
+  {:else if name === 'arrow-right'}
+    <path d="m12 5 7 7-7 7M19 12H5"/>
   {:else if name === 'arrow-left'}
     <path d="m12 19-7-7 7-7M5 12h14"/>
   {:else if name === 'github'}
