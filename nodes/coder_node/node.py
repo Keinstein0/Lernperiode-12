@@ -98,7 +98,7 @@ SAFE_VARS = {"PATH", "LANG", "LC_ALL", "TZ", "TERM", "SSL_CERT_FILE", "SSL_CERT_
              "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
              "no_proxy", "PLAYWRIGHT_BROWSERS_PATH", "DOTNET_ROOT", "DOTNET_CLI_TELEMETRY_OPTOUT", "DOTNET_NOLOGO",
              "DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "DOTNET_GENERATE_ASPNET_CERTIFICATE", "NUGET_XMLDOC_MODE",
-             "PIP_BREAK_SYSTEM_PACKAGES", "PIP_CERT", "CI"}
+             "PIP_BREAK_SYSTEM_PACKAGES", "PIP_CERT", "CI", "NODE_PATH"}
 PASSTHROUGH = [v.strip() for v in os.getenv("AGENT_ENV_PASSTHROUGH", "").split(",") if v.strip()]
 
 
@@ -233,7 +233,7 @@ class Node:
         self.jobs[task_id] = job
         draining = MAX_TASKS > 0 and self.accepted >= MAX_TASKS
         problem = "this instance is draining (MAX_TASKS reached); send the task to another node" if draining \
-            else check_message(message)
+            else self.check(message)
         if problem:
             job.task["status"] = {"state": "rejected", "timestamp": now(), "message": agent_message(problem)}
             job.finished_at = time.monotonic()
@@ -272,7 +272,22 @@ class Node:
             job.runner.cancel()
         return self.get(params, mark_fetched=False)
 
-    # ---- running a task
+    # ---- running a task (the hooks below are what specialised nodes, e.g. nodes/dev_node, override)
+
+    def check(self, message: dict) -> str | None:
+        """Why this node can't take the message, or None."""
+        return check_message(message)
+
+    def prepare(self, workdir: Path, message: dict) -> "Prepared":
+        """Runs in a worker thread: build the task's workspace and prompt."""
+        return prepare_workspace(workdir, message)
+
+    async def work(self, job: Job, prep: "Prepared") -> "Outcome":
+        return await run_worker(job, prep, self)
+
+    def finish(self, job: Job, prep: "Prepared", outcome: "Outcome") -> tuple[dict, bool]:
+        """Runs in a worker thread: turn the workspace into the task's artifact; returns (artifact, ok)."""
+        return collect_result(prep, outcome)
 
     async def run(self, job: Job) -> None:
         workdir = WORK_ROOT / job.task["id"]
@@ -283,10 +298,12 @@ class Node:
                 self.running += 1
                 try:
                     self.set_state(job, "working", "Preparing the workspace.")
-                    prepared = await asyncio.to_thread(prepare_workspace, workdir, job.message)
+                    prepared = await asyncio.to_thread(self.prepare, workdir, job.message)
+                    if job.task["status"]["state"] in TERMINAL:
+                        return
                     self.set_state(job, "working", "Claude is working on it.")
-                    outcome = await asyncio.wait_for(run_worker(job, prepared, self), TASK_TIMEOUT)
-                    artifact, ok = await asyncio.to_thread(collect_result, prepared, outcome)
+                    outcome = await asyncio.wait_for(self.work(job, prepared), TASK_TIMEOUT)
+                    artifact, ok = await asyncio.to_thread(self.finish, job, prepared, outcome)
                     job.task["artifacts"].append(artifact)
                     self.set_state(job, "completed" if ok else "failed", outcome.headline(ok))
                 finally:
@@ -462,10 +479,16 @@ def snapshot(root: Path) -> dict[str, str]:
     return files
 
 
-def prepare_workspace(root: Path, message: dict) -> Prepared:
+def prepare_workspace(root: Path, message: dict, seed_dir: Path | None = None,
+                      seed_label: str = "") -> Prepared:
+    """seed_dir: a folder copied in as the starting project (without .git), e.g. a site checkout."""
     workspace, inputs = root / "workspace", root / "inputs"
     shutil.rmtree(root, ignore_errors=True)
-    workspace.mkdir(parents=True)
+    if seed_dir is not None:
+        root.mkdir(parents=True)
+        shutil.copytree(seed_dir, workspace, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    else:
+        workspace.mkdir(parents=True)
     inputs.mkdir()
     meta = unisk_meta(message)
     archive_name = ((meta.get("workspace") or {}).get("archive") or "workspace.zip").lower()
@@ -501,7 +524,9 @@ def prepare_workspace(root: Path, message: dict) -> Prepared:
 
     sections = ["\n\n".join(t for t in texts if t.strip()) or "(no task text)"]
     ctx = [f"Your working directory is the project: {workspace}"]
-    if seeded is not None:
+    if seed_label:
+        ctx.append(f"It starts with {seed_label}.")
+    elif seeded is not None:
         ctx.append(f"It starts with the {seeded} files from {archive_name}.")
     else:
         ctx.append("It starts empty.")
@@ -566,11 +591,11 @@ class Outcome:
         return ("Done: " if ok else "Not finished: ") + first
 
 
-def system_prompt_extra() -> str:
+def system_prompt_extra(rules: str | None = None) -> str:
     extra = ""
     if EXTRA_SYSTEM_PROMPT_FILE:
         extra = "\n\n" + Path(EXTRA_SYSTEM_PROMPT_FILE).read_text(encoding="utf-8")
-    return NODE_RULES + extra
+    return (rules or NODE_RULES) + extra
 
 
 def describe_tool(block: Any) -> str:
@@ -596,7 +621,8 @@ async def run_worker(job: Job, prep: Prepared, node: Node) -> Outcome:
     return await claude_worker(job, prep, node)
 
 
-async def claude_worker(job: Job, prep: Prepared, node: Node) -> Outcome:
+async def claude_worker(job: Job, prep: Prepared, node: Node, rules: str | None = None) -> Outcome:
+    """Runs Claude Code on the prepared workspace. `rules` replaces NODE_RULES (specialised nodes)."""
     from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKError, ResultMessage,
                                    ToolUseBlock, query)
 
@@ -612,7 +638,7 @@ async def claude_worker(job: Job, prep: Prepared, node: Node) -> Outcome:
     options = ClaudeAgentOptions(
         cwd=str(prep.workspace),
         add_dirs=[str(prep.inputs)],
-        system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt_extra()},
+        system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt_extra(rules)},
         permission_mode="dontAsk",
         allowed_tools=["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "TodoWrite", "Task",
                        "WebFetch", "WebSearch", "NotebookEdit"],

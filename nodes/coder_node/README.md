@@ -10,6 +10,9 @@ router ──A2A──► unisk-wrapper :9000 ──► node.py :8000 ──► 
                 (registration, tokens)   (tasks, files)     .NET 10 SDK, Node 22, Python 3, Playwright
 ```
 
+The DevNode (`nodes/dev_node`) builds on this same server through its hooks (`check`, `prepare`, `work`,
+`finish`).
+
 It meets `coder-node-requirements.md` from the demo pack except git (we don't use git; a deployment node
 delivers the code):
 
