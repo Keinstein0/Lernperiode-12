@@ -139,6 +139,19 @@ jobs:
         run: npm run build
       - name: Type check
         run: npm run check
+      # The release image: static build + nginx. Checks that nginx starts with the
+      # template and serves the app, deep links and /healthz.
+      - name: Docker image smoke test
+        run: |
+          docker build -q -t unisk-frontend:ci --build-arg VERSION=0.0.0-ci .
+          docker run -d --name fe -p 8080:8080 -e ROUTER_URL=http://127.0.0.1:9 unisk-frontend:ci
+          for i in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
+          curl -fs localhost:8080/healthz
+          curl -fs localhost:8080/ | grep -q '<div' || { echo "::error::index not served"; exit 1; }
+          curl -fs localhost:8080/projects/demo/conversation | grep -q '<div' || { echo "::error::deep link not served"; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/mcp)" = 502   # router not running
+          docker logs fe 2>&1 | tail -n 5
+          docker rm -f fe
       # Known failures (Prettier formatting of the older dense components and
       # svelte/no-navigation-without-resolve). Reported, not blocking yet:
       # remove continue-on-error once they're fixed.
@@ -199,6 +212,7 @@ jobs:
           - { name: uniskv2-auth-node, context: auth_node }
           - { name: uniskv2-mock-a2a-node, context: mock-a2a-node }
           - { name: unisk-wrapper, context: node_wrapper }
+          - { name: uniskv2-frontend, context: frontend }
     steps:
       - uses: actions/checkout@v4
       - name: Image name (GHCR needs lowercase)

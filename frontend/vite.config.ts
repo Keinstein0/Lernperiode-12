@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-auto';
+import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
@@ -9,7 +9,9 @@ export default defineConfig({
   plugins: [sveltekit({
     compilerOptions: { runes: ({ filename }) =>
       filename.split(/[/\\]/).includes('node_modules') ? undefined : true },
-    adapter: adapter()
+    // Static SPA: every page runs in the browser and talks to the router itself (MCP),
+    // so the release image is plain files served by nginx (see Dockerfile, nginx/).
+    adapter: adapter({ fallback: '200.html', precompress: true })
   })],
   server: {
     host: '0.0.0.0',

@@ -1,0 +1,59 @@
+# UniSK frontend: static single-page app + /mcp reverse proxy to the router.
+# The nginx image fills in the ROUTER_* variables when the container starts (NGINX_ENVSUBST_FILTER).
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    server_tokens off;
+
+    gzip_static on;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header X-Frame-Options "DENY" always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Router MCP endpoint, same origin for the browser (the router sends no CORS headers).
+    # The router still checks the Origin header: add this site's origin to Mcp__AllowedOrigins.
+    location = /mcp {
+        # Resolve the router per request, so the frontend starts even if the router doesn't.
+        resolver ${ROUTER_RESOLVER} valid=30s ipv6=off;
+        set $router_upstream ${ROUTER_URL};
+        proxy_pass $router_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # MCP answers can be SSE streams, and send_task may wait for the node.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        client_max_body_size 10m;
+    }
+
+    # Hashed build output never changes.
+    location /_app/immutable/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
+        try_files $uri =404;
+    }
+
+    # Every other path is a client-side route.
+    location / {
+        add_header Cache-Control "no-cache";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header X-Frame-Options "DENY" always;
+        try_files $uri /200.html;
+    }
+}

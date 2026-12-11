@@ -16,6 +16,8 @@
 	let desktop = $state(false);
 	let permission = $state<NotificationPermission | 'unsupported'>('default');
 	let connection = $state<Connection | null>(null);
+	/** Set by the Docker build (VERSION build arg); "dev" for npm run dev. */
+	const version: string = import.meta.env.VITE_APP_VERSION ?? 'dev';
 	let result = $state('Not checked');
 	let tools = $state<string[]>([]);
 	let testing = $state(false);
@@ -73,7 +75,10 @@
 <AppShell
 	><div class="content-wrap settings-wrap">
 		<div class="breadcrumbs">Workspace <span>/</span> Settings</div>
-		<header class="page-heading"><h1><Icon name="settings" /> Settings</h1></header>
+		<header class="page-heading">
+			<h1><Icon name="settings" /> Settings</h1>
+			<span class="status-outline" title="Frontend version">v{version}</span>
+		</header>
 		<section class="settings-section">
 			<h2>Frontend preferences</h2>
 			<p>Stored in this browser.</p>
