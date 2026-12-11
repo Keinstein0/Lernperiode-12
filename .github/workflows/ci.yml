@@ -40,7 +40,7 @@ jobs:
       blackbox: ${{ steps.diff.outputs.blackbox }}
       nodes: ${{ steps.diff.outputs.nodes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
       - id: diff
@@ -58,8 +58,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
           cache: true
@@ -76,7 +76,7 @@ jobs:
           dotnet publish node_wrapper/src/NodeWrapper/NodeWrapper.csproj -c Release -r linux-x64 \
             -p:PublishAot=true -o wrapper-out
           ./wrapper-out/NodeWrapper --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-router-wrapper
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x   # needs 10.0.404+ (auth_node/README.md); x resolves to the latest
           cache: true
@@ -107,7 +107,7 @@ jobs:
           dotnet publish auth_node/src/AuthNode/AuthNode.csproj -c Release -r linux-x64 -o auth-out
       - name: Black-box spec test against the AOT binary
         run: python3 auth_node/tests/blackbox/spec_test.py auth-out/AuthNode 18090
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-auth-node
@@ -121,8 +121,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -158,8 +158,8 @@ jobs:
       run:
         working-directory: mock-mcp-server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -179,8 +179,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -228,10 +228,10 @@ jobs:
       CODER_FAKE_WORKER: "1"
       DEV_FAKE_WORKER: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build the stack images (cached)
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@v7
         with:
           source: .
           files: docker-bake.hcl
@@ -269,10 +269,10 @@ jobs:
     env:
       CACHE: gha
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build the router and the wrapper (cached)
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@v7
         with:
           source: .
           files: docker-bake.hcl
@@ -305,16 +305,16 @@ jobs:
           - { name: unisk-wrapper, context: node_wrapper, scope: wrapper }
           - { name: uniskv2-frontend, context: frontend, scope: frontend }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Image name (GHCR needs lowercase)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           push: true
