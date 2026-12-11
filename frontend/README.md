@@ -33,7 +33,7 @@ to see a failed task (see `mock-mcp-server/README.md`).
 
 ```sh
 python scripts/make_env.py
-docker compose -f docker-compose.v2.yml --profile ui up --build -d   # stack + frontend
+docker compose -f docker-compose.v2.yml --profile ui up --build -d   # stack + frontend (production image)
 docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py
 ```
 
@@ -48,9 +48,43 @@ Running `npm run dev` outside Docker proxies `/mcp` to `ROUTER_URL`
 
 | Env var | Default | Used for |
 |---|---|---|
-| `ROUTER_URL` | `http://localhost:8080` | Target of the `/mcp` dev proxy (`vite.config.ts`) |
+| `ROUTER_URL` | `http://localhost:8080` | Target of the `/mcp` dev proxy (`vite.config.ts`); in the Docker image the nginx target (default `http://router:8080`) |
 | `VITE_ROUTER_MCP_URL` | `/mcp` | Router endpoint prefilled on the login page |
 | `VITE_MOCK_MCP_URL` | `http://localhost:3333/mcp` | Mock endpoint prefilled on the login page |
+
+## Docker image and releases
+
+`Dockerfile` builds the production image: the static SvelteKit build (`adapter-static`,
+single-page app) served by nginx as a non-root user on port 8080. nginx also forwards
+`/mcp` to the router, like the Vite dev proxy.
+
+```sh
+docker build -t uniskv2/frontend --build-arg VERSION=1.0.0 .
+docker run -p 5173:8080 -e ROUTER_URL=http://router:8080 uniskv2/frontend
+```
+
+| Env var | Default | Used for |
+|---|---|---|
+| `ROUTER_URL` | `http://router:8080` | Router base URL, **without** trailing slash |
+| `ROUTER_RESOLVER` | `127.0.0.11` | DNS server for `ROUTER_URL` (Docker's built-in DNS). The router's name is looked up per request, so the frontend starts even when the router isn't up yet. Outside a Docker network, use an IP in `ROUTER_URL` or set this to your DNS server. |
+
+`GET /healthz` answers `ok` (used by the image's health check). The browser's origin
+(e.g. `http://localhost:5173`) must be in the router's `Mcp__AllowedOrigins`.
+
+**Published images** (`ghcr.io/keinstein0/uniskv2-frontend`):
+- `:main` and `:sha-<commit>` after every push to `main` (`ci.yml`, job *Publish images*)
+- `:X.Y.Z`, `:X.Y`, `:latest` for releases
+
+**Releasing:** add a `## [X.Y.Z]` section to `CHANGELOG.md`, merge it, then tag `main`:
+
+```sh
+git switch main && git pull
+git tag frontend-v1.0.0 && git push origin frontend-v1.0.0
+```
+
+`.github/workflows/release-frontend.yml` runs the full CI, publishes the image for amd64
+and arm64, smoke-tests it and creates the GitHub Release with the changelog section as
+notes. A version with a suffix (`1.1.0-rc.1`) becomes a prerelease without `latest`.
 
 ## Code
 

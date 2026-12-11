@@ -106,19 +106,19 @@ services:
       - mock-coder   # same image; built by mock-coder
     restart: unless-stopped
 
-  # Operator UI (SvelteKit dev server), only with --profile ui: http://localhost:5173.
-  # Sign in with "Router" and a caller token from:
+  # Operator UI (production image: static build + nginx), only with --profile ui:
+  # http://localhost:5173. Sign in with "Router" and a caller token from:
   #   docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py
+  # Released images: ghcr.io/keinstein0/uniskv2-frontend (see .github/workflows/release-frontend.yml).
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile.demo
     image: uniskv2/frontend:dev
     profiles: ["ui"]
     ports:
-      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:5173:8080"
     environment:
-      ROUTER_URL: http://router:8080   # target of the /mcp dev proxy
+      ROUTER_URL: http://router:8080   # nginx forwards /mcp here (no trailing slash)
     depends_on:
       - router
     restart: unless-stopped

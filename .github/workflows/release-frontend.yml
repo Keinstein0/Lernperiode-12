@@ -1,0 +1,167 @@
+# Releases the frontend: push a tag "frontend-vX.Y.Z" (with a matching section in
+# frontend/CHANGELOG.md). After the full CI passes it publishes
+#   - ghcr.io/<owner>/uniskv2-frontend:X.Y.Z (+ X.Y and latest for non-prereleases), amd64 + arm64
+#   - a GitHub Release with the changelog section and how to run the image as notes.
+# Re-running for an existing tag (workflow_dispatch) replaces the image tags and the notes.
+name: Release (frontend)
+
+on:
+  push:
+    tags: ["frontend-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)release, e.g. frontend-v1.0.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      image: ${{ steps.v.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: v
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="${TAG#frontend-v}"
+          if ! [[ "$TAG" == frontend-v* && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not frontend-vX.Y.Z"; exit 1
+          fi
+          grep -q "^## \[$version\]" frontend/CHANGELOG.md \
+            || { echo "::error::frontend/CHANGELOG.md has no '## [$version]' section"; exit 1; }
+          prerelease=false; [[ "$version" == *-* ]] && prerelease=true
+          {
+            echo "tag=$TAG"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/uniskv2-frontend"
+          } >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: write   # declared by ci.yml's publish job, which is skipped for tags
+
+  publish-image:
+    name: Publish image
+    needs: [version, ci]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ${{ needs.version.outputs.image }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - name: Tags
+        id: tags
+        run: |
+          {
+            echo "list<<EOF"
+            echo "$IMAGE:$VERSION"
+            if [[ "$PRERELEASE" != true ]]; then
+              echo "$IMAGE:${VERSION%.*}"
+              echo "$IMAGE:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The Node build stage runs natively (--platform=$BUILDPLATFORM) and the nginx stage
+      # only copies files, so both architectures build without emulation.
+      - uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=frontend-release
+          cache-to: type=gha,mode=max,scope=frontend-release
+      - name: Smoke test the published image
+        run: |
+          docker run -d --name fe -p 8080:8080 -e ROUTER_URL=http://127.0.0.1:9 "$IMAGE:$VERSION"
+          for i in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
+          curl -fs localhost:8080/healthz
+          curl -fs localhost:8080/tasks | grep -q '<div'
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          docker rm -f fe
+
+  github-release:
+    name: GitHub Release
+    needs: [version, publish-image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      IMAGE: ${{ needs.version.outputs.image }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - name: Release notes
+        run: |
+          # The changelog section for this version, without its heading.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' frontend/CHANGELOG.md > notes-body.md
+          {
+            cat notes-body.md
+            echo
+            echo "## Run it"
+            echo
+            echo '```sh'
+            echo "docker pull $IMAGE:$VERSION"
+            echo "docker run -p 5173:8080 -e ROUTER_URL=http://<router-host>:8080 $IMAGE:$VERSION"
+            echo '```'
+            echo
+            echo "Open http://localhost:5173 and sign in with a caller token. The router must allow the"
+            echo "page's origin in \`Mcp__AllowedOrigins\`. With the repository's stack:"
+            echo "\`docker compose -f docker-compose.v2.yml --profile ui up -d\` (see \`frontend/README.md\`)."
+          } > release-notes.md
+          cat release-notes.md
+      - name: Create or update the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Frontend $VERSION" --notes-file release-notes.md
+          else
+            flags=(); [[ "$PRERELEASE" == true ]] && flags+=(--prerelease)
+            gh release create "$TAG" --verify-tag --title "Frontend $VERSION" \
+              --notes-file release-notes.md "${flags[@]}"
+          fi
