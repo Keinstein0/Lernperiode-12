@@ -79,5 +79,7 @@ Morgen:
 - [x] Neo: Integration Auth+Router mit automatisierten tests testen
 - [X] Alex+Neo: Testen Router -> A2A client
 
-- [ ] Vincent: Frontend mit tatsächlichen datenquellen testen (benötigt Router tests fertig)
-- [ ] Vincent+Timo: Arbeiten and Geschichtsidafpräsentation
+- [X] Vincent: Frontend mit tatsächlichen datenquellen testen (benötigt Router tests fertig)
+- [X] Vincent+Timo: Arbeiten and Geschichtsidafpräsentation
+
+
