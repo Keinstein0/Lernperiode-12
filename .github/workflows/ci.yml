@@ -98,7 +98,7 @@ jobs:
       - name: unisk-wrap.sh tests (fake docker)
         run: bash node_builder/tests/wrap_script_test.sh
       - name: ShellCheck (errors)
-        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh nodes/coder_node/build.sh
+        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh nodes/coder_node/build.sh nodes/dev_node/build.sh
       - name: Test and tool scripts compile
         run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node nodes
 
@@ -196,7 +196,7 @@ jobs:
         run: python3 node_wrapper/tests/blackbox/run_e2e.py   # prints the container logs if it fails
 
   coder-node:
-    name: Coder node (unit tests + wrapped in the stack)
+    name: Coder node + DevNode (unit tests + wrapped in the stack)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -208,22 +208,32 @@ jobs:
         run: |
           pip install -r requirements-dev.txt
           pytest -q test_node.py
-      - name: Build and wrap the image (without Playwright, to save time)
-        run: INSTALL_PLAYWRIGHT=0 nodes/coder_node/build.sh
-      - name: Stack with three coder nodes (scripted worker)
+      - name: DevNode unit tests (local bare repo as GitHub, fake Pages)
+        working-directory: nodes/dev_node
+        run: pytest -q test_dev_node.py
+      - name: Build and wrap the images (without Playwright, to save time)
+        run: |
+          INSTALL_PLAYWRIGHT=0 nodes/coder_node/build.sh
+          INSTALL_PLAYWRIGHT=0 nodes/dev_node/build.sh
+      - name: Stack with three coder nodes and the DevNode (scripted workers, no tokens)
         run: |
           python3 scripts/make_env.py
-          CODER_FAKE_WORKER=1 docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml up --build -d
-      - name: Coder node interaction tests
+          CODER_FAKE_WORKER=1 DEV_FAKE_WORKER=1 docker compose -f docker-compose.v2.yml \
+            -f docker-compose.coder.yml -f docker-compose.devnode.yml up --build -d
+      - name: Node interaction tests
         run: >-
-          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml --profile test
-          run --build --rm tests pytest -q test_coder_node.py
+          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
+          --profile test run --build --rm tests pytest -q test_coder_node.py test_dev_node.py
       - name: Logs
         if: failure()
-        run: docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml logs --no-color --timestamps
+        run: >-
+          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
+          logs --no-color --timestamps
       - name: Stop
         if: always()
-        run: docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml --profile test down -v
+        run: >-
+          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
+          --profile test down -v
 
   # ── CD: every green push to main publishes the stack images to GHCR (tags main + sha-<commit>) ──
   publish-images:

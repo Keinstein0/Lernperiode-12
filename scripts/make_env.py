@@ -18,5 +18,7 @@ env.write_text(
     f"MSSQL_SA_PASSWORD=Sa-{secrets.token_urlsafe(18)}1a\n"     # docker-compose.coder.yml --profile mssql
     "# Coder nodes (docker-compose.coder.yml): run `claude setup-token` and paste the token here.\n"
     "CLAUDE_CODE_OAUTH_TOKEN=\n"
+    "# DevNode (docker-compose.devnode.yml): fine-grained GitHub token for the demo site's repo.\n"
+    "GH_TOKEN=\n"
 )
 print(f"Wrote {env}")

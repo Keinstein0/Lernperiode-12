@@ -1,0 +1,45 @@
+# DevNode: changes the live demo website from a prompt and deploys it to GitHub Pages.
+# Use on top of docker-compose.v2.yml (and docker-compose.coder.yml if you like):
+#
+#   nodes/dev_node/build.sh                                   # once: builds + wraps uniskv2/dev-node:dev
+#   # .env: GH_TOKEN=github_pat_...   (fine-grained, only DEPLOY_REPO, Contents + Pages: read and write)
+#   #       CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...   (claude setup-token)
+#   docker compose -f docker-compose.v2.yml -f docker-compose.devnode.yml up -d
+#   docker compose -f docker-compose.v2.yml -f docker-compose.devnode.yml exec dev-node \
+#       /opt/dev-node/bin/python /app/dev_node.py bootstrap      # once: branch + waiting page + Pages source
+#   docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py --grant admin dev-node
+#
+# Before the presentation, put the waiting page back:
+#   docker compose -f docker-compose.v2.yml -f docker-compose.devnode.yml exec dev-node \
+#       /opt/dev-node/bin/python /app/dev_node.py reset
+# See nodes/dev_node/README.md.
+
+services:
+  dev-node:
+    image: uniskv2/dev-node:dev
+    environment:
+      ROUTER_URL: http://router:8080
+      REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
+      NODE_ID: dev-node
+      NODE_PUBLIC_URL: http://dev-node:9000
+      STATE_FILE: /data/wrapper.json
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      CLAUDE_MODEL: ${DEV_CLAUDE_MODEL:-}
+      GH_TOKEN: ${GH_TOKEN:-}                                   # fine-grained PAT, see above
+      DEPLOY_REPO: ${DEPLOY_REPO:-HerrDextro/UniSK-tests}
+      DEPLOY_BRANCH: ${DEPLOY_BRANCH:-unisk-live}
+      PAGES_URL: ${PAGES_URL:-}                                 # empty = https://<owner>.github.io/<repo>/
+      TASK_TIMEOUT_SECONDS: "900"
+      FAKE_WORKER: ${DEV_FAKE_WORKER:-0}                        # 1 = scripted worker, no Claude (tests)
+    volumes:
+      - dev-node-data:/data                                     # the site clone + the wrapper's registration
+    depends_on:
+      - router
+    restart: unless-stopped
+
+  tests:
+    environment:
+      DEV_NODE: dev-node
+
+volumes:
+  dev-node-data:
