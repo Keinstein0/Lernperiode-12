@@ -60,9 +60,15 @@ def wait_for(desc: str, predicate, timeout_s: float = 60.0):
     raise RuntimeError(f"Timed out waiting for {desc} (last error: {last_err})")
 
 
+# UNISK_E2E_PREBUILT=1: use the images unisk-wrapper:latest and blackbox-newrouter:latest as they are
+# (CI builds them beforehand with a shared cache: `docker buildx bake router wrapper --load`).
+PREBUILT = os.environ.get("UNISK_E2E_PREBUILT") == "1"
+
+
 def main():
     # 1. Build wrapper image + wrap real third-party mock-agent image
-    run(["docker", "build", "-t", "unisk-wrapper:latest", str(WRAPPER_DIR)])
+    if not PREBUILT:
+        run(["docker", "build", "-t", "unisk-wrapper:latest", str(WRAPPER_DIR)])
     run([
         str(BUILDER_SCRIPT),
         BASE_IMAGE,
@@ -73,7 +79,7 @@ def main():
 
     compose = ["docker", "compose", "-f", str(COMPOSE_FILE)]
     try:
-        run(compose + ["up", "-d", "--build"])
+        run(compose + ["up", "-d"] + ([] if PREBUILT else ["--build"]))
 
         # 2. Verify Router JWKS endpoint
         def check_jwks():

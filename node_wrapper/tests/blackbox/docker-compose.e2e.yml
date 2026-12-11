@@ -6,6 +6,7 @@ services:
     command: ["python3", "/app/stub_auth.py"]
 
   newrouter:
+    image: blackbox-newrouter:latest   # docker-bake.hcl tags the router with this name too
     build:
       context: ../../../newrouter
       dockerfile: Dockerfile

@@ -106,12 +106,14 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.VERSION }}
-          cache-from: type=gha,scope=frontend-release
+          cache-from: |   # also the layers CI built on main
+            type=gha,scope=frontend-release
+            type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend-release
       - name: Smoke test the published image
         run: |
           docker run -d --name fe -p 8080:8080 -e ROUTER_URL=http://127.0.0.1:9 "$IMAGE:$VERSION"
-          for i in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
+          for _ in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
           curl -fs localhost:8080/healthz
           curl -fs localhost:8080/tasks | grep -q '<div'
           docker buildx imagetools inspect "$IMAGE:$VERSION"

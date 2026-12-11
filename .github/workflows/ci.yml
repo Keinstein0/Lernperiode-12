@@ -1,5 +1,9 @@
 # Tests every part of the repository. Runs on pushes to main, on pull requests, by hand,
-# and from release.yml (workflow_call) before anything is released.
+# and from the release workflows (workflow_call) before anything is released.
+#
+# Pull requests only run the jobs for what they change (job `changes`, .github/scripts/ci_changes.py);
+# skipped jobs count as passed. Pushes to main, manual runs and releases run everything.
+# Docker images are built with buildx from docker-bake.hcl and cached in the GitHub Actions cache.
 name: CI
 
 on:
@@ -22,10 +26,37 @@ env:
   NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
 
 jobs:
+  # ── Which parts did this pull request touch? ──
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      dotnet: ${{ steps.diff.outputs.dotnet }}
+      auth: ${{ steps.diff.outputs.auth }}
+      mcp: ${{ steps.diff.outputs.mcp }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      stack: ${{ steps.diff.outputs.stack }}
+      blackbox: ${{ steps.diff.outputs.blackbox }}
+      nodes: ${{ steps.diff.outputs.nodes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - id: diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_changes.py | tee -a "$GITHUB_OUTPUT"
+
   # ── .NET 8: router + node wrapper (unit tests and the in-process router+wrapper E2E) ──
   router-and-wrapper:
     name: Router + wrapper (.NET 8)
+    needs: changes
+    if: needs.changes.outputs.dotnet == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -41,7 +72,7 @@ jobs:
         run: dotnet test Lernperiode-12.sln -c Release --logger "trx" --results-directory test-results
       - name: Native AOT publish of the wrapper (AOT/trim warnings are errors)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev >/dev/null
+          .github/scripts/aot_prereqs.sh
           dotnet publish node_wrapper/src/NodeWrapper/NodeWrapper.csproj -c Release -r linux-x64 \
             -p:PublishAot=true -o wrapper-out
           ./wrapper-out/NodeWrapper --version
@@ -55,7 +86,10 @@ jobs:
   # ── .NET 10: auth node (in-process tests, then the AOT binary over HTTP) ──
   auth-node:
     name: Auth node (.NET 10)
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -65,14 +99,11 @@ jobs:
           cache-dependency-path: |
             auth_node/src/AuthNode/AuthNode.csproj
             auth_node/tests/AuthNode.Tests/AuthNode.Tests.csproj
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Test
         run: dotnet test auth_node/tests/AuthNode.Tests -c Release --logger "trx" --results-directory test-results
       - name: Native AOT publish (AOT/trim warnings are errors)
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq clang zlib1g-dev >/dev/null
+          .github/scripts/aot_prereqs.sh
           dotnet publish auth_node/src/AuthNode/AuthNode.csproj -c Release -r linux-x64 -o auth-out
       - name: Black-box spec test against the AOT binary
         run: python3 auth_node/tests/blackbox/spec_test.py auth-out/AuthNode 18090
@@ -83,29 +114,46 @@ jobs:
           path: test-results
           if-no-files-found: ignore
 
-  # ── Python and shell: mock A2A node, node builder script, test code ──
+  # ── Python and shell: mock A2A node, node builder script, worker nodes, test code (always runs, ~1 min) ──
   python-and-shell:
-    name: Mock node + node builder
+    name: Python, shell, worker nodes
+    needs: changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: nodes/coder_node/requirements*.txt
+      - name: CI change detection self-test
+        run: python3 .github/scripts/ci_changes.py --self-test
       - name: Mock A2A node unit tests
         working-directory: mock-a2a-node
         run: python -m unittest -v test_node.py
       - name: unisk-wrap.sh tests (fake docker)
         run: bash node_builder/tests/wrap_script_test.sh
       - name: ShellCheck (errors)
-        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh nodes/coder_node/build.sh nodes/dev_node/build.sh
+        run: >-
+          shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh
+          nodes/coder_node/build.sh nodes/dev_node/build.sh .github/scripts/aot_prereqs.sh
       - name: Test and tool scripts compile
-        run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node nodes
+        run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node nodes .github/scripts
+      - name: Coder node + DevNode unit tests (scripted workers, local git, no tokens)
+        if: needs.changes.outputs.nodes == 'true'
+        run: |
+          pip install -r nodes/coder_node/requirements-dev.txt
+          (cd nodes/coder_node && pytest -q test_node.py)
+          (cd nodes/dev_node && pytest -q test_dev_node.py)
 
   # ── TypeScript: mock MCP server ──
   mock-mcp-server:
     name: Mock MCP server
+    needs: changes
+    if: needs.changes.outputs.mcp == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: mock-mcp-server
@@ -123,7 +171,10 @@ jobs:
   # ── Svelte frontend ──
   frontend:
     name: Frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -145,7 +196,7 @@ jobs:
         run: |
           docker build -q -t unisk-frontend:ci --build-arg VERSION=0.0.0-ci .
           docker run -d --name fe -p 8080:8080 -e ROUTER_URL=http://127.0.0.1:9 unisk-frontend:ci
-          for i in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
+          for _ in $(seq 1 20); do curl -fs localhost:8080/healthz >/dev/null && break; sleep 1; done
           curl -fs localhost:8080/healthz
           curl -fs localhost:8080/ | grep -q '<div' || { echo "::error::index not served"; exit 1; }
           curl -fs localhost:8080/projects/demo/conversation | grep -q '<div' || { echo "::error::deep link not served"; exit 1; }
@@ -164,83 +215,81 @@ jobs:
         run: |
           echo "::warning title=Frontend::lint: ${{ steps.lint.outcome }} (not blocking yet, see ci.yml)"
 
-  # ── Docker: the whole stack (router + auth node + mock nodes) and the interaction tests ──
+  # ── Docker: the whole stack and the interaction tests. With node changes also the coder nodes and the
+  #    DevNode (scripted workers, no tokens), in the same stack, so it's built and started only once. ──
   stack:
     name: Interaction tests (Docker stack)
+    needs: changes
+    if: needs.changes.outputs.stack == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CACHE: gha                                  # docker-bake.hcl: use the GitHub Actions cache
+      CODER_FAKE_WORKER: "1"
+      DEV_FAKE_WORKER: "1"
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the stack images (cached)
+        uses: docker/bake-action@v6
+        with:
+          source: .
+          files: docker-bake.hcl
+          targets: ${{ needs.changes.outputs.nodes == 'true' && 'stack,wrapper' || 'stack' }}
+          load: true
+      - name: Build and wrap the coder node and the DevNode (without Playwright)
+        if: needs.changes.outputs.nodes == 'true'
+        run: |
+          INSTALL_PLAYWRIGHT=0 nodes/coder_node/build.sh
+          INSTALL_PLAYWRIGHT=0 nodes/dev_node/build.sh
+          echo "COMPOSE_FILE=docker-compose.v2.yml:docker-compose.coder.yml:docker-compose.devnode.yml" >> "$GITHUB_ENV"
+      - name: Compose files
+        if: needs.changes.outputs.nodes != 'true'
+        run: echo "COMPOSE_FILE=docker-compose.v2.yml" >> "$GITHUB_ENV"
       - name: Secrets for this run
         run: python3 scripts/make_env.py
-      - name: Build and start the stack
-        run: docker compose -f docker-compose.v2.yml up --build -d
+      - name: Start the stack
+        run: docker compose up -d
       - name: Interaction tests
-        run: docker compose -f docker-compose.v2.yml --profile test run --build --rm tests
+        run: docker compose --profile test run --rm tests
       - name: Logs
         if: failure()
-        run: docker compose -f docker-compose.v2.yml --profile test logs --no-color --timestamps
+        run: docker compose --profile test logs --no-color --timestamps
       - name: Stop
         if: always()
-        run: docker compose -f docker-compose.v2.yml --profile test down -v
+        run: docker compose --profile test down -v
 
   # ── Docker: the wrapper around a real third-party A2A image (Alpine-based) ──
   wrapper-blackbox:
     name: Wrapper black-box E2E
+    needs: changes
+    if: needs.changes.outputs.blackbox == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CACHE: gha
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the router and the wrapper (cached)
+        uses: docker/bake-action@v6
         with:
-          python-version: "3.12"
+          source: .
+          files: docker-bake.hcl
+          targets: router,wrapper
+          load: true
       - name: Wrap ghcr.io/inference-gateway/mock-agent and run it against the router
+        env:
+          UNISK_E2E_PREBUILT: "1"
         run: python3 node_wrapper/tests/blackbox/run_e2e.py   # prints the container logs if it fails
-
-  coder-node:
-    name: Coder node + DevNode (unit tests + wrapped in the stack)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Unit tests (scripted worker, no Claude account needed)
-        working-directory: nodes/coder_node
-        run: |
-          pip install -r requirements-dev.txt
-          pytest -q test_node.py
-      - name: DevNode unit tests (local bare repo as GitHub, fake Pages)
-        working-directory: nodes/dev_node
-        run: pytest -q test_dev_node.py
-      - name: Build and wrap the images (without Playwright, to save time)
-        run: |
-          INSTALL_PLAYWRIGHT=0 nodes/coder_node/build.sh
-          INSTALL_PLAYWRIGHT=0 nodes/dev_node/build.sh
-      - name: Stack with three coder nodes and the DevNode (scripted workers, no tokens)
-        run: |
-          python3 scripts/make_env.py
-          CODER_FAKE_WORKER=1 DEV_FAKE_WORKER=1 docker compose -f docker-compose.v2.yml \
-            -f docker-compose.coder.yml -f docker-compose.devnode.yml up --build -d
-      - name: Node interaction tests
-        run: >-
-          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
-          --profile test run --build --rm tests pytest -q test_coder_node.py test_dev_node.py
-      - name: Logs
-        if: failure()
-        run: >-
-          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
-          logs --no-color --timestamps
-      - name: Stop
-        if: always()
-        run: >-
-          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml -f docker-compose.devnode.yml
-          --profile test down -v
 
   # ── CD: every green push to main publishes the stack images to GHCR (tags main + sha-<commit>) ──
   publish-images:
     name: Publish images (main)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [router-and-wrapper, auth-node, python-and-shell, mock-mcp-server, frontend, stack, wrapper-blackbox, coder-node]
+    needs: [router-and-wrapper, auth-node, python-and-shell, mock-mcp-server, frontend, stack, wrapper-blackbox]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -248,11 +297,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: uniskv2-router, context: newrouter }
-          - { name: uniskv2-auth-node, context: auth_node }
-          - { name: uniskv2-mock-a2a-node, context: mock-a2a-node }
-          - { name: unisk-wrapper, context: node_wrapper }
-          - { name: uniskv2-frontend, context: frontend }
+          # scope = the GitHub Actions cache scope; the same as in docker-bake.hcl, so publishing
+          # reuses the layers the test jobs just built
+          - { name: uniskv2-router, context: newrouter, scope: router }
+          - { name: uniskv2-auth-node, context: auth_node, scope: auth-node }
+          - { name: uniskv2-mock-a2a-node, context: mock-a2a-node, scope: mock-a2a-node }
+          - { name: unisk-wrapper, context: node_wrapper, scope: wrapper }
+          - { name: uniskv2-frontend, context: frontend, scope: frontend }
     steps:
       - uses: actions/checkout@v4
       - name: Image name (GHCR needs lowercase)
@@ -274,5 +325,5 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}

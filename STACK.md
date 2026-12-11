@@ -143,17 +143,30 @@ the Auth node's side.
 ## CI/CD
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to
-`main` (and by hand). The jobs run in parallel:
+`main` (and by hand). The jobs run in parallel.
 
-| Job | What it runs |
-|---|---|
-| Router + wrapper (.NET 8) | `dotnet test Lernperiode-12.sln` (incl. the in-process router + wrapper E2E), Native AOT publish of the wrapper |
-| Auth node (.NET 10) | `dotnet test`, Native AOT publish, the 109-check black-box test against that binary |
-| Mock node + node builder | mock node unit tests, `unisk-wrap.sh` tests, ShellCheck, all Python scripts compile |
-| Mock MCP server | `npm ci`, typecheck, build |
-| Frontend | `npm ci`, build. `lint` and `check` run but don't block yet: they fail on `main` today (formatting, and `svelte-check` can't resolve the `#lib/*` imports) |
-| Interaction tests | builds every image, starts this stack, runs `integration_tests/` |
-| Wrapper black-box E2E | wraps the real (Alpine-based) `ghcr.io/inference-gateway/mock-agent` image and drives it through the router |
+**Pull requests only run what they touch.** The first job (`What changed`,
+[`.github/scripts/ci_changes.py`](.github/scripts/ci_changes.py)) maps the changed paths to jobs, so a
+docs-only PR finishes in about a minute and a frontend PR doesn't compile .NET. Skipped jobs count as
+passed for required checks. Pushes to `main`, manual runs and releases always run everything, as does
+any change under `.github/`. Try it: `python3 .github/scripts/ci_changes.py --files frontend/src/app.css`.
+
+| Job | Runs on a PR when it touches | What it runs |
+|---|---|---|
+| Router + wrapper (.NET 8) | `newrouter*/`, `node_wrapper/` | `dotnet test Lernperiode-12.sln` (incl. the in-process router + wrapper E2E), Native AOT publish of the wrapper |
+| Auth node (.NET 10) | `auth_node/` | `dotnet test`, Native AOT publish, the 109-check black-box test against that binary |
+| Python, shell, worker nodes | always (~1 min) | mock node unit tests, `unisk-wrap.sh` tests, ShellCheck, all Python scripts compile; coder node + DevNode unit tests when `nodes/` (or the wrapper) changed |
+| Mock MCP server | `mock-mcp-server/` | `npm ci`, typecheck, build |
+| Frontend | `frontend/` | `npm ci`, build, type check, the nginx image smoke test. `lint` runs but doesn't block yet |
+| Interaction tests | any stack part, `integration_tests/`, `nodes/`, compose files | builds the images, starts this stack, runs `integration_tests/`. When nodes changed: in the same stack also the coder nodes and the DevNode (scripted workers) |
+| Wrapper black-box E2E | `newrouter/`, `node_wrapper/`, `node_builder/` | wraps the real (Alpine-based) `ghcr.io/inference-gateway/mock-agent` image and drives it through the router |
+
+**Docker builds are cached.** [`docker-bake.hcl`](docker-bake.hcl) describes the stack images once (with
+the tags compose and the scripts expect). CI builds them with buildx and keeps the layers in the GitHub
+Actions cache (`CACHE=gha`). An unchanged image, including the wrapper with its two Native AOT builds,
+is restored instead of rebuilt, and publishing reuses the same cache. Locally it's the same file without
+the cache: `docker buildx bake stack --load`. Every job has a time limit, so a hung container can't burn
+hours of runner time.
 
 When everything passes on `main`, it publishes `ghcr.io/<owner>/uniskv2-router`, `uniskv2-auth-node`,
 `uniskv2-mock-a2a-node` and `unisk-wrapper` tagged `main` and `sha-<commit>`.

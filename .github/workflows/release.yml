@@ -99,7 +99,9 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.VERSION }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=wrapper-release-${{ matrix.arch }}
+          cache-from: |   # also the layers CI built on main (amd64)
+            type=gha,scope=wrapper-release-${{ matrix.arch }}
+            type=gha,scope=wrapper
           cache-to: type=gha,mode=max,scope=wrapper-release-${{ matrix.arch }}
       - name: Smoke test and extract the binaries
         env:
