@@ -27,8 +27,8 @@ jobs:
     name: Router + wrapper (.NET 8)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
           cache: true
@@ -45,7 +45,7 @@ jobs:
           dotnet publish node_wrapper/src/NodeWrapper/NodeWrapper.csproj -c Release -r linux-x64 \
             -p:PublishAot=true -o wrapper-out
           ./wrapper-out/NodeWrapper --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-router-wrapper
@@ -57,15 +57,15 @@ jobs:
     name: Auth node (.NET 10)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x   # needs 10.0.404+ (auth_node/README.md); x resolves to the latest
           cache: true
           cache-dependency-path: |
             auth_node/src/AuthNode/AuthNode.csproj
             auth_node/tests/AuthNode.Tests/AuthNode.Tests.csproj
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Test
@@ -76,7 +76,7 @@ jobs:
           dotnet publish auth_node/src/AuthNode/AuthNode.csproj -c Release -r linux-x64 -o auth-out
       - name: Black-box spec test against the AOT binary
         run: python3 auth_node/tests/blackbox/spec_test.py auth-out/AuthNode 18090
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-auth-node
@@ -88,8 +88,8 @@ jobs:
     name: Mock node + node builder
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Mock A2A node unit tests
@@ -110,8 +110,8 @@ jobs:
       run:
         working-directory: mock-mcp-server
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -128,8 +128,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -169,7 +169,7 @@ jobs:
     name: Interaction tests (Docker stack)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Secrets for this run
         run: python3 scripts/make_env.py
       - name: Build and start the stack
@@ -188,8 +188,8 @@ jobs:
     name: Wrapper black-box E2E
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Wrap ghcr.io/inference-gateway/mock-agent and run it against the router
@@ -199,8 +199,8 @@ jobs:
     name: Coder node + DevNode (unit tests + wrapped in the stack)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Unit tests (scripted worker, no Claude account needed)
@@ -254,16 +254,16 @@ jobs:
           - { name: unisk-wrapper, context: node_wrapper }
           - { name: uniskv2-frontend, context: frontend }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Image name (GHCR needs lowercase)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.name }}" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           push: true
