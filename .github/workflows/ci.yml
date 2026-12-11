@@ -98,9 +98,9 @@ jobs:
       - name: unisk-wrap.sh tests (fake docker)
         run: bash node_builder/tests/wrap_script_test.sh
       - name: ShellCheck (errors)
-        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh
+        run: shellcheck -S error node_builder/unisk-wrap.sh node_builder/tests/wrap_script_test.sh nodes/coder_node/build.sh
       - name: Test and tool scripts compile
-        run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node
+        run: python -m compileall -q integration_tests node_wrapper/tests/blackbox scripts auth_node/tests/blackbox mock-a2a-node nodes
 
   # ── TypeScript: mock MCP server ──
   mock-mcp-server:
@@ -195,11 +195,41 @@ jobs:
       - name: Wrap ghcr.io/inference-gateway/mock-agent and run it against the router
         run: python3 node_wrapper/tests/blackbox/run_e2e.py   # prints the container logs if it fails
 
+  coder-node:
+    name: Coder node (unit tests + wrapped in the stack)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests (scripted worker, no Claude account needed)
+        working-directory: nodes/coder_node
+        run: |
+          pip install -r requirements-dev.txt
+          pytest -q test_node.py
+      - name: Build and wrap the image (without Playwright, to save time)
+        run: INSTALL_PLAYWRIGHT=0 nodes/coder_node/build.sh
+      - name: Stack with three coder nodes (scripted worker)
+        run: |
+          python3 scripts/make_env.py
+          CODER_FAKE_WORKER=1 docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml up --build -d
+      - name: Coder node interaction tests
+        run: >-
+          docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml --profile test
+          run --build --rm tests pytest -q test_coder_node.py
+      - name: Logs
+        if: failure()
+        run: docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml logs --no-color --timestamps
+      - name: Stop
+        if: always()
+        run: docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml --profile test down -v
+
   # ── CD: every green push to main publishes the stack images to GHCR (tags main + sha-<commit>) ──
   publish-images:
     name: Publish images (main)
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [router-and-wrapper, auth-node, python-and-shell, mock-mcp-server, frontend, stack, wrapper-blackbox]
+    needs: [router-and-wrapper, auth-node, python-and-shell, mock-mcp-server, frontend, stack, wrapper-blackbox, coder-node]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

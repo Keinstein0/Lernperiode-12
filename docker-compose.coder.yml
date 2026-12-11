@@ -1,0 +1,89 @@
+# Real coder nodes (Claude Code, signed in with a Claude account) on top of docker-compose.v2.yml.
+#
+#   nodes/coder_node/build.sh                       # once: builds + wraps uniskv2/coder-node:dev
+#   claude setup-token                              # once, on a machine with a browser; put the token in .env:
+#                                                   #   CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
+#   docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml up -d
+#   docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml --profile mssql up -d   # + SQL Server
+#
+# New nodes start with no permissions. Let your caller identity use them:
+#   docker compose -f docker-compose.v2.yml --profile test run --rm tests \
+#       python get_token.py --grant admin coder-1 coder-2 coder-3
+#
+# Three replicas x MAX_CONCURRENT_TASKS=2 = up to 6 Claude Code sessions at once, all on the one Claude
+# account in CLAUDE_CODE_OAUTH_TOKEN: its plan's usage limits are shared by all of them.
+# See nodes/coder_node/README.md.
+
+x-coder: &coder
+  image: uniskv2/coder-node:dev
+  depends_on:
+    - router
+  restart: unless-stopped
+
+x-coder-env: &coder-env
+  ROUTER_URL: http://router:8080
+  REGISTRATION_TOKEN: ${ROUTER_REGISTRATION_TOKEN:?run python scripts/make_env.py first}
+  STATE_FILE: /state/wrapper.json
+  CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}     # from `claude setup-token`
+  MAX_CONCURRENT_TASKS: ${CODER_MAX_CONCURRENT_TASKS:-2}
+  TASK_TIMEOUT_SECONDS: "2700"
+  CLAUDE_MODEL: ${CODER_CLAUDE_MODEL:-}                     # empty = Claude Code's default
+  FAKE_WORKER: ${CODER_FAKE_WORKER:-0}                      # 1 = scripted worker, no Claude (tests)
+  # Variables Claude's tools may see (everything else is removed from its environment):
+  AGENT_ENV_PASSTHROUGH: MSSQL_HOST,MSSQL_PORT,MSSQL_SA_PASSWORD
+  MSSQL_HOST: mssql
+  MSSQL_PORT: "1433"
+  MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
+
+services:
+  coder-1:
+    <<: *coder
+    environment:
+      <<: *coder-env
+      NODE_ID: coder-1
+      NODE_PUBLIC_URL: http://coder-1:9000
+      NODE_NAME: Coder 1 (Claude Code)
+    volumes:
+      - coder-1-state:/state
+
+  coder-2:
+    <<: *coder
+    environment:
+      <<: *coder-env
+      NODE_ID: coder-2
+      NODE_PUBLIC_URL: http://coder-2:9000
+      NODE_NAME: Coder 2 (Claude Code)
+    volumes:
+      - coder-2-state:/state
+
+  coder-3:
+    <<: *coder
+    environment:
+      <<: *coder-env
+      NODE_ID: coder-3
+      NODE_PUBLIC_URL: http://coder-3:9000
+      NODE_NAME: Coder 3 (Claude Code)
+    volumes:
+      - coder-3-state:/state
+
+  # SQL Server for the casino tasks (reachable as mssql:1433 from the coders), only with --profile mssql.
+  # Needs MSSQL_SA_PASSWORD in .env (python scripts/make_env.py writes one). amd64 only.
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    profiles: ["mssql"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}            # set it in .env, or SQL Server refuses to start
+    volumes:
+      - mssql-data:/var/opt/mssql
+    restart: unless-stopped
+
+  tests:
+    environment:
+      CODER_NODES: coder-1
+
+volumes:
+  coder-1-state:
+  coder-2-state:
+  coder-3-state:
+  mssql-data:

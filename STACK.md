@@ -30,9 +30,11 @@ docker compose -f docker-compose.v2.yml --profile test run --rm tests
 
 To stop everything: `docker compose -f docker-compose.v2.yml down`. Add `-v` to also wipe all data.
 
-`.env` holds two secrets and is gitignored:
+`.env` holds the stack's secrets and is gitignored:
 - `AUTH_ROUTER_KEY`: router → auth node
 - `ROUTER_REGISTRATION_TOKEN`: lets nodes register
+- `MSSQL_SA_PASSWORD`, `CLAUDE_CODE_OAUTH_TOKEN`: only for the coder nodes (below); older `.env` files can
+  just get these two lines added
 
 The router makes its own ES256 signing key on first start and keeps it in the
 `router-data` volume. Nodes check its tokens against `/.well-known/jwks.json`.
@@ -51,6 +53,20 @@ docker compose -f docker-compose.v2.yml start router
 **Calling the router yourself:** it has no login route yet, so get a token with
 `docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py`.
 More options are in [`integration_tests/README.md`](integration_tests/README.md).
+
+## Real coder nodes
+
+`docker-compose.coder.yml` adds three coder nodes (`coder-1..3`, Claude Code signed in with a Claude
+account, files in / changed files out) and, with `--profile mssql`, a SQL Server:
+
+```powershell
+nodes/coder_node/build.sh                                     # once (bash): builds and wraps the image
+claude setup-token                                            # once: put the token in .env as CLAUDE_CODE_OAUTH_TOKEN
+docker compose -f docker-compose.v2.yml -f docker-compose.coder.yml up -d
+docker compose -f docker-compose.v2.yml --profile test run --rm tests python get_token.py --grant admin coder-1 coder-2 coder-3
+```
+
+Details, settings and the files-in/files-out contract: [`nodes/coder_node/README.md`](nodes/coder_node/README.md).
 
 ## Router security settings
 
